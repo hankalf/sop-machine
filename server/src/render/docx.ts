@@ -33,6 +33,7 @@ import type { Token, Tokens } from 'marked';
 import { CALLOUT_META, DOC_STRINGS, fillTokens, TEXT_COLORS, type DocStringKey, type TextColor } from '../../../shared/defaults';
 import type { CalloutType, MediaItem, StepMedia } from '../../../shared/types';
 import { ensureVariant, findMedia } from '../services/media';
+import { config } from '../config';
 import { formatDate, formatDuration } from '../util';
 import { type RenderContext, videoUrl } from './context';
 import { pageGeometry } from './html';
@@ -282,7 +283,8 @@ class WordBuilder {
     const out: (Paragraph | Table)[] = [];
     if (poster) out.push(new Paragraph({ alignment: AlignmentType.CENTER, children: [this.imageRun(poster)] }));
     const dur = formatDuration(m.duration);
-    if (handling === 'qr') {
+    // No QR codes in the USB version: there is no server for them to point at.
+    if (handling === 'qr' && !config.offline) {
       const qrPng = await (await import('qrcode')).default.toBuffer(videoUrl(this.ctx.sop.id, m.id), { margin: 1, width: 200 });
       out.push(
         new Paragraph({
@@ -720,7 +722,7 @@ class WordBuilder {
         2,
       ),
     );
-    if (d.cover.showQr) {
+    if (d.cover.showQr && !config.offline) {
       const qr = await (await import('qrcode')).default.toBuffer(ctx.sopUrl, { margin: 1, width: 240 });
       out.push(
         new Paragraph({

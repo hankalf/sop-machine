@@ -8,6 +8,8 @@ const api = 'http://localhost:3001';
 export default defineConfig({
   root: 'client',
   plugins: [react(), tailwindcss()],
+  // The USB version (portable/vite.config.ts) sets this to true.
+  define: { __PORTABLE__: 'false' },
   resolve: {
     alias: { '@shared': path.resolve(import.meta.dirname, 'shared') },
   },

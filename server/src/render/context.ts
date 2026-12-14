@@ -80,7 +80,8 @@ export async function buildContext(
   const url = sopUrl(sop.id);
 
   const videoQrs = new Map<string, string>();
-  if (opts.mode === 'paged' && settings.export.videoHandling === 'qr') {
+  // QR codes point at the server; the USB version has none.
+  if (opts.mode === 'paged' && settings.export.videoHandling === 'qr' && !config.offline) {
     for (const m of media.values()) {
       if (m.kind === 'video') videoQrs.set(m.id, await qrDataUri(videoUrl(sop.id, m.id)));
     }
@@ -104,7 +105,7 @@ export async function buildContext(
     mode: opts.mode,
     purpose: opts.purpose,
     sopUrl: url,
-    sopQr: design.cover.showQr ? await qrDataUri(url) : null,
+    sopQr: design.cover.showQr && !config.offline ? await qrDataUri(url) : null,
     videoQrs,
     printedDate: new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' }),
   };

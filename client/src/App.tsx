@@ -14,6 +14,8 @@ import CategoriesSettings from './pages/admin/CategoriesSettings';
 import ExportSettings from './pages/admin/ExportSettings';
 import AiSettings from './pages/admin/AiSettings';
 import SystemPage from './pages/admin/SystemPage';
+import DataFolderPage from './pages/admin/DataFolderPage';
+import { PORTABLE } from './portable';
 import TemplateDesigner from './pages/admin/TemplateDesigner';
 import TemplatesPage from './pages/admin/TemplatesPage';
 import UsersSettings from './pages/admin/UsersSettings';
@@ -88,7 +90,7 @@ export default function App() {
           <Route path="languages" element={<LanguagesSettings />} />
           <Route path="email" element={<NotificationsSettings />} />
           <Route path="ai" element={<AiSettings />} />
-          <Route path="system" element={<SystemPage />} />
+          <Route path="system" element={PORTABLE ? <DataFolderPage /> : <SystemPage />} />
         </Route>
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />

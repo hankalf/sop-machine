@@ -35,6 +35,14 @@ import type {
   TemplateDesign,
   User,
 } from '@shared/types';
+import { PORTABLE, portableHooks } from './portable';
+
+/** Which keys are set (only their last 4 characters are ever shown). */
+export interface PortableSecrets {
+  anthropic: string | null;
+  transcribe: string | null;
+  transcribeUrl: string;
+}
 
 export class ApiError extends Error {
   constructor(
@@ -80,6 +88,15 @@ const del = <T>(url: string) => request<T>('DELETE', url);
 
 /** multipart upload with progress (fetch has no upload progress). */
 export function uploadForm<T>(url: string, form: FormData, onProgress?: (pct: number) => void): Promise<T> {
+  if (PORTABLE) {
+    // The "server" is in the page: no network upload to report progress on.
+    onProgress?.(50);
+    return fetch(url, { method: 'POST', body: form }).then(async (res) => {
+      if (!res.ok) throw await toError(res);
+      onProgress?.(100);
+      return (await res.json()) as T;
+    });
+  }
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open('POST', url);
@@ -220,6 +237,12 @@ export const api = {
     importText: (text: string, teamId: string | null) => post<{ added: number; updated: number }>('/api/roster/import', { text, teamId }),
   },
   dashboard: (days: number) => get<DashboardData>(`/api/dashboard?days=${days}`),
+  /** USB version only. */
+  portable: {
+    info: () => get<{ folderName: string; databaseBytes: number; counts: { sops: number; media: number; templates: number } }>('/api/portable/info'),
+    secrets: () => get<PortableSecrets>('/api/portable/secrets'),
+    saveSecrets: (body: Partial<{ anthropic: string; transcribe: string; transcribeUrl: string }>) => put<PortableSecrets>('/api/portable/secrets', body),
+  },
   system: () => get<SystemInfo>('/api/system'),
   migrateStorage: () => post<GenerationJob>('/api/system/storage/migrate'),
   testEmail: (to: string) => post('/api/settings/test-email', { to }),
@@ -278,6 +301,7 @@ export const api = {
 export async function downloadFile(url: string) {
   const res = await fetch(url, { credentials: 'same-origin' });
   if (!res.ok) throw await toError(res);
+  if (PORTABLE && (await portableHooks.handleDownload?.(res))) return;
   const blob = await res.blob();
   const disposition = res.headers.get('content-disposition') ?? '';
   const match = /filename\*=UTF-8''([^;]+)/i.exec(disposition) ?? /filename="([^"]+)"/i.exec(disposition);

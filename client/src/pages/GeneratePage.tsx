@@ -3,6 +3,7 @@ import { AlertCircle, CheckCircle2, FileText, FileUp, Film, Loader2, Monitor, No
 import { useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import type { Category, GenerationJob, Template } from '@shared/types';
+import { PORTABLE } from '../portable';
 import { api } from '../api';
 import { useToast } from '../components/Toast';
 import { Button, Card, cx, ErrorText, Field, formatBytes, Input, Select, Textarea, Toggle, timeAgo } from '../components/ui';
@@ -40,7 +41,15 @@ export default function GeneratePage() {
         <div className="flex gap-3 rounded-xl bg-amber-50 p-4 text-sm text-amber-900 ring-1 ring-amber-200">
           <AlertCircle className="size-5 shrink-0" />
           <div>
-            <strong>AI is not set up yet.</strong> An administrator needs to add an <code className="rounded bg-amber-100 px-1">ANTHROPIC_API_KEY</code> variable to the Railway service, then redeploy.
+            {PORTABLE ? (
+              <>
+                <strong>AI is not set up yet.</strong> Add your Anthropic API key under <strong>Admin → AI</strong>. AI features also need an internet connection.
+              </>
+            ) : (
+              <>
+                <strong>AI is not set up yet.</strong> An administrator needs to add an <code className="rounded bg-amber-100 px-1">ANTHROPIC_API_KEY</code> variable to the Railway service, then redeploy.
+              </>
+            )}
           </div>
         </div>
       )}

@@ -155,8 +155,22 @@ export function isAiConfigured() {
   return Boolean(process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN);
 }
 
+/** Running inside the USB version (a browser page) rather than on the server. */
+const inBrowser = typeof (globalThis as { document?: unknown }).document !== 'undefined';
+/** Where to set the key, in this version's words. */
+export const API_KEY_HINT = inBrowser ? 'Add your Anthropic API key under Admin → AI.' : 'Add an ANTHROPIC_API_KEY variable to the Railway service.';
+
 let client: Anthropic | null = null;
-const getClient = () => (client ??= new Anthropic({ maxRetries: 3, timeout: 15 * 60 * 1000 }));
+let clientKey: string | undefined;
+function getClient() {
+  // The USB version can change the key while running; rebuild the client when it does.
+  const key = process.env.ANTHROPIC_API_KEY;
+  if (!client || clientKey !== key) {
+    clientKey = key;
+    client = new Anthropic({ maxRetries: 3, timeout: 15 * 60 * 1000, dangerouslyAllowBrowser: inBrowser });
+  }
+  return client;
+}
 
 async function callClaude(
   settings: AppSettings,
@@ -166,7 +180,7 @@ async function callClaude(
   systemOverride?: string,
 ): Promise<unknown> {
   if (!isAiConfigured()) {
-    throw new Error('AI is not configured. Add an ANTHROPIC_API_KEY variable to the Railway service.');
+    throw new Error(`AI is not configured. ${API_KEY_HINT}`);
   }
   try {
     const stream = getClient().beta.messages.stream({
@@ -194,7 +208,7 @@ async function callClaude(
     if (!text) throw new Error('The AI returned no content.');
     return JSON.parse(text);
   } catch (err) {
-    if (err instanceof Anthropic.AuthenticationError) throw new Error('The Anthropic API key was rejected. Check ANTHROPIC_API_KEY.');
+    if (err instanceof Anthropic.AuthenticationError) throw new Error(`The Anthropic API key was rejected. ${API_KEY_HINT}`);
     if (err instanceof Anthropic.RateLimitError) throw new Error('The AI service is rate limited right now. Try again in a few minutes.');
     if (err instanceof Anthropic.BadRequestError) throw new Error(`The AI request was rejected: ${err.message}`);
     if (err instanceof Anthropic.APIError) throw new Error(`AI service error (${err.status ?? 'network'}): ${err.message}`);

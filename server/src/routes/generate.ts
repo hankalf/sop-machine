@@ -5,7 +5,7 @@ import mammoth from 'mammoth';
 import { z } from 'zod';
 import { requireRole } from '../auth';
 import { config } from '../config';
-import { isAiConfigured } from '../services/ai';
+import { API_KEY_HINT, isAiConfigured } from '../services/ai';
 import type { JobType } from '../../../shared/types';
 import { createJob, getJob, jobFile, listJobs } from '../services/generator';
 import { contentDisposition } from '../render/export';
@@ -31,7 +31,7 @@ generateRouter.get('/status', (_req, res) => {
 });
 
 function requireAi() {
-  if (!isAiConfigured()) throw badRequest('AI generation is not set up. An administrator needs to add the ANTHROPIC_API_KEY variable in Railway.');
+  if (!isAiConfigured()) throw badRequest(`AI generation is not set up. ${API_KEY_HINT}`);
 }
 
 generateRouter.post('/recording', upload.single('video'), async (req, res) => {

@@ -6,6 +6,7 @@ import type { Sop } from '@shared/types';
 import { api, downloadFile } from '../../api';
 import { useCan } from '../../auth';
 import { useToast } from '../Toast';
+import { PORTABLE } from '../../portable';
 import { Button, Card, Select } from '../ui';
 
 /** Checklist start, QR placards and the stations where this SOP is posted. */
@@ -16,9 +17,9 @@ export function FloorCard({ sop, language }: { sop: Sop; language: string }) {
   const [size, setSize] = useState('letter');
   const [stationId, setStationId] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
-  const stations = useQuery({ queryKey: ['sop-stations', sop.id], queryFn: () => api.sops.stations(sop.id), enabled: isEditor });
+  const stations = useQuery({ queryKey: ['sop-stations', sop.id], queryFn: () => api.sops.stations(sop.id), enabled: isEditor && !PORTABLE });
   const checklist = sop.content.checklist.enabled;
-  if (!isEditor && !checklist) return null;
+  if ((!isEditor || PORTABLE) && !checklist) return null;
 
   const start = async () => {
     setBusy('run');
@@ -57,7 +58,7 @@ export function FloorCard({ sop, language }: { sop: Sop; language: string }) {
           )}
         </div>
       )}
-      {isEditor && (
+      {isEditor && !PORTABLE && (
         <>
           <div className={checklist ? 'border-t border-slate-100 pt-3' : ''}>
             <div className="mb-1.5 text-xs font-semibold text-slate-600">QR placard for this SOP</div>

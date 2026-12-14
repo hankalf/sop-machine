@@ -4,6 +4,8 @@ import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api';
 import { useAuth, useCan } from '../auth';
+import { PORTABLE } from '../portable';
+import { SaveIndicator } from './SaveIndicator';
 import { cx } from './ui';
 
 export function BrandMark({ compact }: { compact?: boolean }) {
@@ -47,7 +49,7 @@ export default function Layout() {
     { to: '/dashboard', label: 'Dashboard', icon: BarChart3, show: isEditor },
     { to: '/generate', label: 'Generate & import', icon: Sparkles, show: isEditor },
     { to: '/training', label: 'Training', icon: GraduationCap, show: isEditor },
-    { to: '/stations', label: 'Stations & QR', icon: MapPin, show: isEditor },
+    { to: '/stations', label: 'Stations & QR', icon: MapPin, show: isEditor && !PORTABLE },
     { to: '/records', label: 'Checklist records', icon: ListChecks, show: isEditor },
     { to: '/schedules', label: 'Scheduled checklists', icon: CalendarCheck, show: isEditor },
     {
@@ -88,6 +90,7 @@ export default function Layout() {
 
   const account = (
     <div className="border-t border-white/10 p-3">
+      {PORTABLE && <SaveIndicator />}
       <NavLink to="/account" onClick={() => setOpen(false)} className="flex items-center gap-3 rounded-lg px-3 py-2 text-white/80 hover:bg-white/10">
         <UserCircle2 className="size-5" />
         <div className="min-w-0 flex-1 leading-tight">
@@ -95,9 +98,11 @@ export default function Layout() {
           <div className="text-[11px] text-white/60 capitalize">{user?.role}</div>
         </div>
       </NavLink>
-      <button onClick={logout} className="mt-1 flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm text-white/70 hover:bg-white/10 hover:text-white">
-        <LogOut className="size-4" /> Sign out
-      </button>
+      {!PORTABLE && (
+        <button onClick={logout} className="mt-1 flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm text-white/70 hover:bg-white/10 hover:text-white">
+          <LogOut className="size-4" /> Sign out
+        </button>
+      )}
     </div>
   );
 

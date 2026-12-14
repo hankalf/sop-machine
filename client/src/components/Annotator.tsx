@@ -527,12 +527,25 @@ export function Annotator({ media, open, onClose, onSaved }: { media: MediaItem;
       .get(baseId)
       .then((m) => alive && setBase(m))
       .catch((e) => toastRef.current.error(e));
-    const el = new Image();
-    el.onload = () => alive && setImg(el);
-    el.onerror = () => toastRef.current.error('Could not load the image');
-    el.src = mediaUrl(baseId, 'display-hq');
+    // Fetched (not <img src>) so the same code works in the USB version, where /api is answered in the page.
+    let objectUrl = '';
+    void fetch(mediaUrl(baseId, 'display-hq'), { credentials: 'same-origin' })
+      .then((r) => {
+        if (!r.ok) throw new Error('Could not load the image');
+        return r.blob();
+      })
+      .then((blob) => {
+        if (!alive) return;
+        objectUrl = URL.createObjectURL(blob);
+        const el = new Image();
+        el.onload = () => alive && setImg(el);
+        el.onerror = () => toastRef.current.error('Could not load the image');
+        el.src = objectUrl;
+      })
+      .catch((e) => toastRef.current.error(e));
     return () => {
       alive = false;
+      if (objectUrl) setTimeout(() => URL.revokeObjectURL(objectUrl), 0);
     };
   }, [open, baseId]);
 

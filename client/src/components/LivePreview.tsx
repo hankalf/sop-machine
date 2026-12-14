@@ -1,5 +1,6 @@
 import { Loader2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { PORTABLE, portableHooks } from '../portable';
 import { cx } from './ui';
 
 /**
@@ -53,6 +54,20 @@ export function LivePreview({
     const timer = window.setTimeout(swap, 20000);
     pending.current = { index: back, timer };
 
+    if (PORTABLE) {
+      // The page is written into the frame (see portable/src/runtime/frames.ts); Paged.js still reports back by message.
+      iframe.onload = null;
+      void portableHooks
+        .loadFrame?.(iframe, src)
+        .then(() => {
+          if (!paged) {
+            window.clearTimeout(timer);
+            swap();
+          }
+        })
+        .catch(() => {});
+      return;
+    }
     if (!paged) {
       iframe.onload = () => {
         window.clearTimeout(timer);

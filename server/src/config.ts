@@ -52,6 +52,8 @@ export const config = {
   maxUploadMb: int('MAX_UPLOAD_MB', 1024),
   chromiumPath: detectChromium(),
   anthropicConfigured: Boolean(process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN),
+  /** True in the USB version (no server address, so no QR codes, emails or phone links). */
+  offline: false,
 };
 
 for (const dir of [config.dataDir, config.uploadsDir, config.derivedDir, config.tmpDir, config.exportsDir]) {

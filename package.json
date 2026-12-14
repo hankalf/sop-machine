@@ -14,8 +14,9 @@
     "build": "npm run build:client && npm run build:server",
     "build:client": "vite build",
     "build:server": "esbuild server/src/index.ts --bundle --platform=node --format=esm --target=node22 --packages=external --sourcemap --outfile=dist/server/index.js",
-    "typecheck": "tsc -p server/tsconfig.json --noEmit && tsc -p client/tsconfig.json --noEmit",
-    "start": "node --enable-source-maps dist/server/index.js"
+    "typecheck": "tsc -p server/tsconfig.json --noEmit && tsc -p client/tsconfig.json --noEmit && node portable/typecheck.mjs",
+    "start": "node --enable-source-maps dist/server/index.js",
+    "build:portable": "node portable/build.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.9.0",
@@ -67,13 +68,16 @@
     "@types/qrcode": "^1.5.6",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
+    "@types/sql.js": "^1.16.1",
     "@vitejs/plugin-react": "^6.3.0",
     "concurrently": "^10.0.7",
     "esbuild": "^0.28.2",
     "lucide-react": "^1.74.0",
+    "pdfjs-dist": "^6.5.438",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-router-dom": "^7.18.5",
+    "sql.js": "^1.17.0",
     "tailwindcss": "^4.3.5",
     "tsx": "^4.23.15",
     "typescript": "~5.9.3",

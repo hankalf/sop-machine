@@ -1,6 +1,7 @@
 import { Bot, Building2, Clock, FileOutput, HardDrive, Languages, LayoutTemplate, Mail, Tags, Users, UsersRound } from 'lucide-react';
 import { NavLink, Outlet } from 'react-router-dom';
 import { cx } from '../../components/ui';
+import { PORTABLE } from '../../portable';
 
 const TABS = [
   { to: 'templates', label: 'Templates', icon: LayoutTemplate },
@@ -13,8 +14,8 @@ const TABS = [
   { to: 'languages', label: 'Languages', icon: Languages },
   { to: 'email', label: 'Email', icon: Mail },
   { to: 'ai', label: 'AI', icon: Bot },
-  { to: 'system', label: 'Storage & backup', icon: HardDrive },
-];
+  { to: 'system', label: PORTABLE ? 'Data folder' : 'Storage & backup', icon: HardDrive },
+].filter((t) => !PORTABLE || (t.to !== 'users' && t.to !== 'email'));
 
 export default function AdminLayout() {
   return (

@@ -28,6 +28,11 @@ One place to write, design, approve and export **every warehouse SOP**, from WMS
 - **Narrated recordings**: talk while you record. Spoken explanations and warnings are transcribed and worked into the steps.
 - **Object storage**: keep photos and videos in a Railway Bucket (or any S3-compatible storage) instead of the volume, with one-click migration of existing files.
 
+**Two ways to run it**
+
+- **On Railway** (below): one shared library for the whole site, with sign-ins, phones and QR codes at stations, and email.
+- **From a USB stick** ([USB version](#usb-version-no-install-no-admin-rights)): one folder you copy to a stick and open in Edge or Chrome. Nothing is installed, no admin rights are needed, and everything is saved on the stick.
+
 ---
 
 ## Deploy on Railway
@@ -85,6 +90,47 @@ There is no free, key-less service that reads screen recordings at a usable qual
 9. **Admin → Email**: send a test email once the SMTP variables are set.
 10. **Admin → Shifts & actions**: set the site time zone and your shift times (used by scheduled checklists and due dates).
 11. **Admin → Teams & roster**: create teams, choose what each must sign, and paste in associates who don't have accounts.
+
+---
+
+## USB version (no install, no admin rights)
+
+The same app, built to run entirely inside the web browser from a folder on a USB stick. There is no server and nothing to install: the page saves straight to a folder on the stick.
+
+**Build it** (on any computer with Node 22):
+
+```bash
+npm run build:portable
+```
+
+This makes `dist-portable/SOP Machine/`. Copy that whole folder to the USB stick. It holds:
+
+| | |
+| --- | --- |
+| `Open SOP Machine.html` | Double-click to start (opens in the web browser) |
+| `app/` | The app itself (about 7 MB) |
+| `SOP Data/` | Where your library is saved |
+| `README.txt` | Short instructions for the people using the stick |
+
+**Use it**
+
+1. Double-click **Open SOP Machine.html**. Use **Microsoft Edge** or **Google Chrome** (Edge is on every Windows PC). Firefox and Safari cannot save to folders.
+2. The first time, click **Choose the data folder**, pick **SOP Data** on the stick, and allow the page to edit files there. Type your name and click **Create library**.
+3. Next time, click **Open**. If the stick has a different drive letter on another PC, choose the folder again.
+
+The sidebar shows **Saved to SOP Data** once your changes are on the stick (a moment after each edit); wait for it before pulling the stick out. Only one browser tab can have the library open at a time.
+
+**What works:** writing and editing, the template designer, photos/screenshots/videos with markup, tables and colours, approvals and revisions, training sign-off (recorded on that PC), checklists and records, corrective actions, scheduled checklists, the dashboard, translations, and every AI feature (with an API key and internet).
+
+**What is different**
+
+- **PDF:** *Export PDF* opens the print window: choose **Save as PDF** (or **Microsoft Print to PDF**). The layout is the same as the server's PDFs. *Export Word* downloads a .docx as usual.
+- **AI:** add your Anthropic API key under **Admin → AI**; it is stored in the library on the stick. For narrated recordings, add an OpenAI or Groq key there too.
+- **Videos** must be a format the browser plays (MP4/H.264 or WebM). The USB version cannot convert other formats, and HEIC photos are not supported.
+- **Not available:** phones and QR codes (station placards, sign-off and checklists on phones), email, user accounts and roles, PDF binders and object storage. These need a server.
+- **Company IT policy** can block web pages from saving to folders. If the start screen says the browser is not allowed to save, ask IT to allow the File System Access API for files opened from removable drives.
+
+**Keeping it safe:** copy the **SOP Data** folder somewhere else now and then; that is a complete backup. SOP Machine also keeps a dated copy of the library file in `SOP Data/backups` for the last 7 days it was used. Anyone with the stick can read the SOPs (and use the API key), so treat it like any other company document.
 
 ---
 
@@ -160,6 +206,7 @@ shared/   Types and defaults used by both
 - **Schedules** are worked out on the site's own clock (Admin → Shifts & actions), including night shifts that cross midnight and daylight-saving changes. A period counts as done when a checklist for that SOP is completed at that station during it; a schedule created part-way through a shift starts counting from the next one.
 - **Views** behind the "nobody has opened" list are counted when an SOP is opened from a station or by a viewer account (once per person per half hour); editors and admins aren't counted.
 - AI calls use **Claude Opus 5.5** with structured outputs and automatic server-side fallback; the model and effort can be changed under Admin → AI.
+- **The USB version** (`portable/`) runs the server's own routes and services inside the page. SQLite is sql.js (WebAssembly), files go to the chosen folder through the File System Access API, image work uses canvas instead of sharp, video frames come from a `<video>` element instead of ffmpeg, and PDFs are laid out with Paged.js and printed by the browser. The few Node-only modules are swapped for browser versions at build time (`portable/vite.config.ts`). It loads as classic scripts with everything inlined, because pages opened from a file cannot load modules, workers or fonts from disk.
 
 ---
 

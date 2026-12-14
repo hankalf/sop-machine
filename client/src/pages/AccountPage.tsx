@@ -5,6 +5,7 @@ import { useToast } from '../components/Toast';
 import { useQuery } from '@tanstack/react-query';
 import { languageInfo } from '@shared/defaults';
 import { Button, Card, Field, Input, Select } from '../components/ui';
+import { PORTABLE } from '../portable';
 
 export default function AccountPage() {
   const { user, refresh } = useAuth();
@@ -49,12 +50,16 @@ export default function AccountPage() {
               ))}
             </Select>
           </Field>
-          <Field label="Current password">
-            <Input type="password" autoComplete="current-password" value={current} onChange={(e) => setCurrent(e.target.value)} />
-          </Field>
-          <Field label="New password" hint="At least 8 characters. Leave blank to keep your password.">
-            <Input type="password" autoComplete="new-password" value={next} onChange={(e) => setNext(e.target.value)} />
-          </Field>
+          {!PORTABLE && (
+            <>
+              <Field label="Current password">
+                <Input type="password" autoComplete="current-password" value={current} onChange={(e) => setCurrent(e.target.value)} />
+              </Field>
+              <Field label="New password" hint="At least 8 characters. Leave blank to keep your password.">
+                <Input type="password" autoComplete="new-password" value={next} onChange={(e) => setNext(e.target.value)} />
+              </Field>
+            </>
+          )}
           <Button variant="primary" onClick={save} loading={busy}>
             Save changes
           </Button>
