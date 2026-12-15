@@ -151,6 +151,11 @@ function withoutRepeats<T extends { title: string; instructions: string }>(steps
   return steps.filter((st, i) => i === 0 || norm(`${st.title} ${st.instructions}`) !== norm(`${steps[i - 1].title} ${steps[i - 1].instructions}`));
 }
 
+/** The steps that make it into the SOP (cleaned, empty ones and repeats dropped), with any extra fields. */
+function keptSteps(d: Draft) {
+  return withoutRepeats((d.steps ?? []).map((st) => ({ ...st, title: clean(st.title), instructions: clean(st.instructions) }))).filter((st) => st.title || st.instructions);
+}
+
 function toGenerated(d: Draft): GeneratedSop {
   return {
     title: unshout(titleWithoutPrefix(clean(d.title)), true),
@@ -161,9 +166,7 @@ function toGenerated(d: Draft): GeneratedSop {
     tools: cleanList(d.tools),
     notes: clean(d.notes),
     tags: [...new Set(cleanList(d.tags).map((t) => t.toLowerCase()))].slice(0, 6),
-    steps: withoutRepeats((d.steps ?? []).map((st) => ({ ...st, title: clean(st.title), instructions: clean(st.instructions) })))
-      .filter((st) => st.title || st.instructions)
-      .map((st) => {
+    steps: keptSteps(d).map((st) => {
         const type = (CALLOUTS as readonly string[]).includes(st.callout_type) ? (st.callout_type as Callout) : 'none';
         const raw = calloutText(clean(st.callout_text));
         const text = isFillerCallout(raw) ? '' : raw;
@@ -215,6 +218,80 @@ function fillFrames(picked: number[], frameCount: number): number[] {
     }
   }
   return out;
+}
+
+const clock = (t: string) => {
+  const m = t.match(/(\d+):(\d{2})/);
+  return m ? Number(m[1]) * 60 + Number(m[2]) : NaN;
+};
+
+/**
+ * Narrated recordings: each step gets the screenshot that was on screen when the author said it.
+ * The step is matched to the transcript line it shares most words with; steps from one line share
+ * its time in order. More reliable than asking a small model to compare timestamps.
+ */
+function framesByNarration(narration: string, frameLabels: string[], steps: { title: string; instructions: string }[]): number[] {
+  const lines = narration
+    .split('\n')
+    .map((l) => l.match(/^\[(\d+:\d{2})\s*[–-]\s*(\d+:\d{2})\]\s*(.*)$/))
+    .filter((m): m is RegExpMatchArray => !!m)
+    .map((m) => ({ start: clock(m[1]), end: clock(m[2]), words: words(m[3]) }));
+  const times = frameLabels.map(clock);
+  const out = steps.map(() => -1);
+  if (!lines.length || !times.length || times.some(Number.isNaN)) return out;
+  const hit = steps.map((st) => {
+    const sw = words(`${st.title} ${st.instructions}`);
+    let best = -1;
+    let bestScore = 0;
+    lines.forEach((l, i) => {
+      let n = 0;
+      for (const w of sw) if (l.words.has(w)) n++;
+      const score = n / Math.max(sw.size, 1);
+      if (n >= 2 && score > bestScore) {
+        best = i;
+        bestScore = score;
+      }
+    });
+    return best;
+  });
+  let last = -1;
+  steps.forEach((_, i) => {
+    const li = hit[i];
+    if (li < 0) return;
+    const same = hit.flatMap((h, j) => (h === li ? [j] : []));
+    const line = lines[li];
+    const t = line.start + ((line.end - line.start) * (same.indexOf(i) + 0.5)) / same.length;
+    let f = 0;
+    times.forEach((ft, fi) => {
+      if (ft <= t + 1) f = fi; // the last screenshot taken by then
+    });
+    if (f <= last) return; // same screen as the step before: no second copy (a wrong picture is worse)
+    out[i] = f;
+    last = f;
+  });
+  return out;
+}
+
+/**
+ * Imports are conversions, but small models pad them with plausible steps the original never had
+ * ("Verify trailer identification"). Steps whose words are mostly not in the document are left out,
+ * and named in the notes so they can be added back if they belong.
+ */
+function withoutInventedSteps(gen: GeneratedSop, source: string) {
+  const stem = (w: string) => w.replace(/(?<=\p{L}{3})s$/u, '');
+  const have = new Set([...words(source)].map(stem));
+  const invented: string[] = [];
+  const kept = gen.steps.filter((st) => {
+    const sw = [...words(`${st.title} ${st.instructions}`)].map(stem);
+    if (sw.length < 3) return true;
+    const ok = sw.filter((w) => have.has(w)).length / new Set(sw).size >= 0.5;
+    if (!ok) invented.push(st.title || st.instructions.slice(0, 60));
+    return ok;
+  });
+  // Nothing left means the wording differs throughout (another language, say), not that it was invented.
+  if (!kept.length || !invented.length) return;
+  gen.steps = kept;
+  gen.notes = addNote(gen.notes, `_The offline AI wrote ${invented.length === 1 ? 'a step' : 'steps'} that ${invented.length === 1 ? 'is' : 'are'} not in the original, so ${invented.length === 1 ? 'it was' : 'they were'} left out: ${invented.map((t) => `"${t}"`).join(', ')}. Add ${invented.length === 1 ? 'it' : 'them'} back if needed._`);
 }
 
 /** Spread frames over steps in order (when there is no narration to time them). */
@@ -338,7 +415,9 @@ For each step, "frame" is the number of the screenshot taken when that step is d
         84,
       );
       const gen = toGenerated(json);
-      const picked = (json.steps ?? []).filter((st) => clean(st.title) || clean(st.instructions)).map((st) => Number(st.frame ?? -1));
+      const byWords = framesByNarration(text, frames.map((f) => f.label), gen.steps);
+      // The writer's own picks only when no step could be matched to the narration.
+      const picked = byWords.some((f) => f >= 0) ? byWords : keptSteps(json).map((st) => Number(st.frame ?? -1));
       const frameOf = fillFrames(picked, frames.length);
       gen.steps.forEach((st, i) => (st.images = frameOf[i] >= 0 ? [frameOf[i]] : []));
       return gen;
@@ -424,6 +503,7 @@ ${body}
       3500,
     );
     const gen = toGenerated(json);
+    withoutInventedSteps(gen, text.replace(/\[\[IMAGE \d+\]\]|\[Page \d+\]/g, ' '));
     const placed = pages ? placeByPages(pages, input.images.map((im) => im.label), gen.steps) : placeByMarkers(text, gen.steps, input.images.length);
     gen.steps.forEach((st, i) => (st.images = placed[i] ?? []));
     const o = (json.original ?? {}) as Record<string, unknown>;

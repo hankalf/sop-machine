@@ -158,9 +158,9 @@ The USB version can write SOPs with open models that run on the PC itself: no in
 
 **How the offline AI handles each job**
 
-- **Recordings:** it cannot see the screen, so **narrate while you record** ("click Receiving, then type the PO number…"). The narration is transcribed with timestamps, the writer turns it into steps, and each step gets the screenshot from the moment you described it. Without narration it writes from the notes you type; with neither, it lays out the key screenshots as steps for you to fill in.
+- **Recordings:** it cannot see the screen, so **narrate while you record** ("click Receiving, then type the PO number…"). The narration is transcribed with timestamps, the writer turns it into steps, and each step gets the screenshot that was on screen when you described it (found by matching the step to what you said). Without narration it writes from the notes you type; with neither, it lays out the key screenshots as steps for you to fill in.
 - **Notes:** written into the template as with Claude.
-- **Importing old SOPs:** reads the text of Word files and PDFs (not scanned pages) and places the pictures near the text they were next to.
+- **Importing old SOPs:** reads the text of Word files and PDFs (not scanned pages) and places the pictures near the text they were next to. Small models sometimes add plausible steps the original never had; a step whose words are mostly not in the document is left out and named in the SOP's notes, so you can add it back if it belongs.
 - **Translation:** sentence by sentence, keeping tables, bold labels (the English stays alongside), colours and `{placeholders}`.
 - **Quiz suggestions:** three-option questions from the SOP text.
 - **Tidying:** small models sometimes repeat themselves. If the writer starts going round in circles it is stopped and tries once more with different settings (so that job takes longer), and repeated steps, titles in capitals and titles that just copy the step text are cleaned up. Always read an offline draft before approving it.
