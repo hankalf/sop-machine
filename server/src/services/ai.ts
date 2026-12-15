@@ -151,14 +151,55 @@ function contextLines(c: GenerationContext): string {
   return lines.length ? lines.join('\n') : '- (none provided)';
 }
 
+/** Progress for long AI jobs (percent of the whole job, message). */
+export type AiProgress = (pct: number, message: string) => void;
+
+export interface QuizSuggestion {
+  question: string;
+  options: string[];
+  correctIndex: number;
+  explanation: string;
+}
+
+/**
+ * The USB version can run small open models on the PC itself instead of calling Claude.
+ * When it registers an engine and the person picked it, every function below uses it.
+ */
+export interface LocalAiEngine {
+  /** The offline engine is chosen (and has at least one model on the stick). */
+  ready(): boolean;
+  sopFromFrames(settings: AppSettings, frames: FrameInput[], ctx: GenerationContext, progress?: AiProgress): Promise<GeneratedSop>;
+  sopFromText(settings: AppSettings, input: { text: string; pdf?: Buffer; ctx: GenerationContext }, progress?: AiProgress): Promise<GeneratedSop>;
+  sopFromExistingDocument(
+    settings: AppSettings,
+    input: { fileName: string; pdf?: Buffer; text?: string; images: FrameInput[]; categories: Category[] },
+    progress?: AiProgress,
+  ): Promise<GeneratedSop>;
+  translateSop(
+    settings: AppSettings,
+    source: { content: TranslatedContent; strings: Record<string, string> },
+    language: LanguageOption,
+    progress?: AiProgress,
+  ): Promise<{ content: TranslatedContent; strings: Record<string, string> }>;
+  suggestQuiz(settings: AppSettings, source: TranslatedContent, count: number): Promise<QuizSuggestion[]>;
+}
+
+export const aiHooks: { local: LocalAiEngine | null } = { local: null };
+const local = () => (aiHooks.local?.ready() ? aiHooks.local : null);
+
+/** True when SOPs are written by the offline AI on this PC (USB version) rather than Claude. */
+export const aiIsOffline = () => !!local();
+
 export function isAiConfigured() {
-  return Boolean(process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN);
+  return Boolean(local() || process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN);
 }
 
 /** Running inside the USB version (a browser page) rather than on the server. */
 const inBrowser = typeof (globalThis as { document?: unknown }).document !== 'undefined';
 /** Where to set the key, in this version's words. */
-export const API_KEY_HINT = inBrowser ? 'Add your Anthropic API key under Admin → AI.' : 'Add an ANTHROPIC_API_KEY variable to the Railway service.';
+export const API_KEY_HINT = inBrowser
+  ? 'Under Admin → AI, download the offline AI to this stick or add an Anthropic API key.'
+  : 'Add an ANTHROPIC_API_KEY variable to the Railway service.';
 
 let client: Anthropic | null = null;
 let clientKey: string | undefined;
@@ -241,7 +282,9 @@ function addImages(content: Anthropic.Beta.BetaContentBlockParam[], images: Fram
 }
 
 /** Screen recording or video → SOP. Frames are in time order. */
-export async function sopFromFrames(settings: AppSettings, frames: FrameInput[], ctx: GenerationContext): Promise<GeneratedSop> {
+export async function sopFromFrames(settings: AppSettings, frames: FrameInput[], ctx: GenerationContext, progress?: AiProgress): Promise<GeneratedSop> {
+  const engine = local();
+  if (engine) return engine.sopFromFrames(settings, frames, ctx, progress);
   const intro =
     ctx.recordingType === 'screen'
       ? `Create an SOP from this screen recording of someone using a computer system. I extracted ${frames.length} key frames in time order; the mouse pointer shows where they were working.`
@@ -285,7 +328,9 @@ Skip frames that only show transitions, loading screens or repeated content.`,
 }
 
 /** Rough notes or a description → SOP. */
-export async function sopFromText(settings: AppSettings, input: { text: string; pdf?: Buffer; ctx: GenerationContext }): Promise<GeneratedSop> {
+export async function sopFromText(settings: AppSettings, input: { text: string; pdf?: Buffer; ctx: GenerationContext }, progress?: AiProgress): Promise<GeneratedSop> {
+  const engine = local();
+  if (engine) return engine.sopFromText(settings, input, progress);
   const content: Anthropic.Beta.BetaContentBlockParam[] = [];
   if (input.pdf) content.push({ type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: input.pdf.toString('base64') } });
   content.push({
@@ -307,7 +352,10 @@ ${input.text.trim() ? `\nMaterial:\n<material>\n${input.text.trim()}\n</material
 export async function sopFromExistingDocument(
   settings: AppSettings,
   input: { fileName: string; pdf?: Buffer; text?: string; images: FrameInput[]; categories: Category[] },
+  progress?: AiProgress,
 ): Promise<GeneratedSop> {
+  const engine = local();
+  if (engine) return engine.sopFromExistingDocument(settings, input, progress);
   const content: Anthropic.Beta.BetaContentBlockParam[] = [];
   if (input.pdf) content.push({ type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: input.pdf.toString('base64') }, title: input.fileName });
   const categoryList = input.categories.map((c) => `- ${c.code}: ${c.name}${c.description ? ` (${c.description})` : ''}`).join('\n');
@@ -410,7 +458,10 @@ export async function translateSop(
   settings: AppSettings,
   source: { content: TranslatedContent; strings: Record<string, string> },
   language: LanguageOption,
+  progress?: AiProgress,
 ): Promise<{ content: TranslatedContent; strings: Record<string, string> }> {
+  const engine = local();
+  if (engine) return engine.translateSop(settings, source, language, progress);
   const system = `You translate warehouse Standard Operating Procedures from English into ${language.name} (${language.native}) for frontline associates.
 
 Rules:
@@ -448,7 +499,9 @@ const QuizSuggestionSchema = z.object({
 });
 
 /** Draft a few multiple-choice questions that check the points that matter most in an SOP. */
-export async function suggestQuiz(settings: AppSettings, source: TranslatedContent, count: number) {
+export async function suggestQuiz(settings: AppSettings, source: TranslatedContent, count: number): Promise<QuizSuggestion[]> {
+  const engine = local();
+  if (engine) return engine.suggestQuiz(settings, source, count);
   const system = `You write short comprehension checks for warehouse Standard Operating Procedures. Associates answer them before signing that they have read and understood the procedure.
 
 Rules:

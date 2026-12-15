@@ -5,6 +5,7 @@ import { api } from '../../api';
 import { useToast } from '../../components/Toast';
 import { Button, Card, Field, Input, PageLoader, Select, Textarea, Toggle } from '../../components/ui';
 import { PORTABLE } from '../../portable';
+import { EngineCard, OfflineModelsCard } from './OfflineAi';
 import { SaveBar } from './SaveBar';
 import { useSettingsForm } from './useSettingsForm';
 
@@ -21,9 +22,11 @@ export default function AiSettings() {
   const a = form.ai;
   return (
     <div className="grid max-w-5xl gap-6 lg:grid-cols-2">
-      <Card title="Connection">
+      {PORTABLE && <EngineCard />}
+      {PORTABLE && <OfflineModelsCard />}
+      <Card title={PORTABLE ? 'Claude connection' : 'Connection'}>
         {PORTABLE ? (
-          <ApiKeyField connected={!!status.data?.configured} />
+          <ApiKeyField />
         ) : status.data?.configured ? (
           <p className="flex items-center gap-2 text-sm text-emerald-700">
             <CheckCircle2 className="size-5" /> Connected. AI generation is available to editors.
@@ -47,7 +50,7 @@ export default function AiSettings() {
           <NarrationKeyField />
         </Card>
       )}
-      <Card title="Model" bodyClassName="space-y-4">
+      <Card title={PORTABLE ? 'Claude model' : 'Model'} bodyClassName="space-y-4">
         <Field label="Model">
           <Select value={a.model} onChange={(e) => set('ai', { model: e.target.value })}>
             {MODELS.map((m) => (
@@ -77,7 +80,7 @@ export default function AiSettings() {
             system.data?.transcription.configured
               ? `Talk while you record: explanations and warnings you say out loud are added to the steps. Speech-to-text: ${system.data.transcription.model}.`
               : PORTABLE
-                ? 'Needs a speech-to-text key (Groq has a free tier, or OpenAI): add it under Narrated recordings. Until then recordings are read from the picture only.'
+                ? 'Download the offline speech-to-text model above, or add a speech-to-text key (Groq has a free tier, or OpenAI) under Narrated recordings. Until then recordings are read from the picture only.'
                 : 'Needs a speech-to-text service. Add GROQ_API_KEY (has a free tier) or OPENAI_API_KEY in Railway. Until then recordings are read from the picture only.'
           }
         />
@@ -98,10 +101,11 @@ export default function AiSettings() {
 }
 
 /** USB version: the key is typed in here and kept in the library on the stick. */
-function ApiKeyField({ connected }: { connected: boolean }) {
+function ApiKeyField() {
   const qc = useQueryClient();
   const toast = useToast();
   const secrets = useQuery({ queryKey: ['portable-secrets'], queryFn: api.portable.secrets });
+  const connected = !!secrets.data?.anthropic;
   const [key, setKey] = useState('');
   const [busy, setBusy] = useState(false);
   const save = async (value: string) => {
@@ -178,7 +182,7 @@ export function NarrationKeyField() {
             Narration is transcribed with the key ending <span className="font-mono">{current}</span>.
           </>
         ) : (
-          <>To use what you say while recording, add an OpenAI or Groq API key (Groq has a free tier). Without one, recordings use the screen only.</>
+          <>For Claude to use what you say while recording, add an OpenAI or Groq API key (Groq has a free tier). The offline speech-to-text model above works without a key.</>
         )}
       </p>
       <div className="flex gap-2">

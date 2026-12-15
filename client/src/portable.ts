@@ -15,4 +15,8 @@ export const portableHooks: {
   onSaveStatus?: (cb: (status: 'saved' | 'pending' | 'saving' | 'error', error: string) => void) => () => void;
   /** Name of the data folder the library is in. */
   folderName?: string;
+  /** Write the library to the data folder now. */
+  saveNow?: () => Promise<void>;
+  /** Opened read-only (Firefox, or a PC that blocks saving to folders): nothing is saved. */
+  readOnly?: boolean;
 } = {};

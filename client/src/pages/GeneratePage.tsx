@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertCircle, CheckCircle2, FileText, FileUp, Film, Loader2, Monitor, NotebookPen, Sparkles, Truck, UploadCloud, X } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Cpu, FileText, FileUp, Film, Loader2, Monitor, NotebookPen, Sparkles, Truck, UploadCloud, X } from 'lucide-react';
 import { useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import type { Category, GenerationJob, Template } from '@shared/types';
@@ -43,13 +43,22 @@ export default function GeneratePage() {
           <div>
             {PORTABLE ? (
               <>
-                <strong>AI is not set up yet.</strong> Add your Anthropic API key under <strong>Admin → AI</strong>. AI features also need an internet connection.
+                <strong>AI is not set up yet.</strong> Under <strong>Admin → AI</strong>, download the offline AI to this stick (works with no internet), or add an Anthropic API key.
               </>
             ) : (
               <>
                 <strong>AI is not set up yet.</strong> An administrator needs to add an <code className="rounded bg-amber-100 px-1">ANTHROPIC_API_KEY</code> variable to the Railway service, then redeploy.
               </>
             )}
+          </div>
+        </div>
+      )}
+
+      {status.data?.offline && (
+        <div className="flex gap-3 rounded-xl bg-sky-50 p-4 text-sm text-sky-900 ring-1 ring-sky-200">
+          <Cpu className="size-5 shrink-0" />
+          <div>
+            <strong>Using the offline AI on this PC.</strong> Nothing leaves the PC, but each SOP takes a few minutes and the draft needs a careful read. It cannot see the screen in recordings: talk through each step while you record, or type the steps in the notes, and the screenshots are matched to what you said.
           </div>
         </div>
       )}
@@ -225,6 +234,7 @@ function CategorySelect({ categories, value, onChange, auto }: { categories: Cat
 }
 
 function RecordingForm({ categories }: { categories: Category[] }) {
+  const offline = !!useQuery({ queryKey: ['ai-status'], queryFn: api.generate.status }).data?.offline;
   const [files, setFiles] = useState<File[]>([]);
   const [type, setType] = useState<'screen' | 'physical'>('screen');
   const [processName, setProcessName] = useState('');
@@ -279,7 +289,7 @@ function RecordingForm({ categories }: { categories: Category[] }) {
         <Button variant="primary" size="lg" icon={<Sparkles className="size-4" />} disabled={!files.length} loading={progress !== null} onClick={submit}>
           {progress !== null ? `Uploading ${progress}%` : 'Generate SOP'}
         </Button>
-        <span className="text-xs text-slate-500">Usually takes 1–4 minutes. You can leave this page.</span>
+        <span className="text-xs text-slate-500">{offline ? 'Takes a few minutes on this PC. Keep this tab open until it finishes.' : 'Usually takes 1–4 minutes. You can leave this page.'}</span>
       </div>
       <details className="rounded-lg bg-slate-50 p-4 text-sm text-slate-600">
         <summary className="cursor-pointer font-semibold text-slate-800">Tips for a great recording</summary>

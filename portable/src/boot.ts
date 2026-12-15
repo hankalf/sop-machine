@@ -5,6 +5,7 @@
 import initSqlJs from 'sql.js';
 import wasmBase64 from '../../node_modules/sql.js/dist/sql-wasm.wasm?base64';
 import type { BootState } from './runtime/bootState';
+import { folderFromFiles } from './runtime/readOnlyFolder';
 
 const DATA_FOLDER = 'SOP Data';
 const DB_FILE = 'sop-machine.db';
@@ -141,9 +142,11 @@ async function pick() {
   } catch (e) {
     if (e instanceof DOMException && e.name === 'AbortError') return; // closed the picker
     if (e instanceof DOMException && (e.name === 'SecurityError' || e.name === 'NotAllowedError')) {
-      showError(
-        "This browser is not allowed to save to folders. That is usually a company IT setting (the File System Access policy). Ask IT to allow it for files opened from a USB stick, or use the server version of SOP Machine.",
-        () => void pick(),
+      screen(
+        el('p', { className: 'err', textContent: 'This browser is not allowed to save to folders. That is usually a company IT setting (the File System Access policy).' }),
+        lead('You can still open the library read-only to read, search and print SOPs. To edit, ask IT to allow saving to folders for files opened from a USB stick, or use the server version.'),
+        button('Open read-only', () => openReadOnly()),
+        button('Try again', () => void pick(), false),
       );
       return;
     }
@@ -202,7 +205,34 @@ function sql() {
   return sqlPromise;
 }
 
-async function start(dir: FileSystemDirectoryHandle, isNew: boolean, userName: string) {
+/**
+ * Read-only: the folder comes from an ordinary folder field, which every browser has. The browser
+ * may call it "upload", but the files never leave the PC.
+ */
+function openReadOnly() {
+  const input = el('input', { type: 'file', multiple: true });
+  input.setAttribute('webkitdirectory', '');
+  input.style.display = 'none';
+  input.onchange = () => {
+    const files = input.files;
+    input.remove();
+    if (!files?.length) return;
+    const dir = folderFromFiles(files, DB_FILE);
+    if (!dir) {
+      screen(
+        el('p', { className: 'err', textContent: 'There is no SOP library in that folder.' }),
+        lead(`Choose the "${DATA_FOLDER}" folder on the USB stick (next to "Open SOP Machine.html").`),
+        button('Choose again', () => openReadOnly()),
+      );
+      return;
+    }
+    void start(dir, false, '', true);
+  };
+  document.body.appendChild(input);
+  input.click();
+}
+
+async function start(dir: FileSystemDirectoryHandle, isNew: boolean, userName: string, readOnly = false) {
   screen(lead(`Opening "${dir.name}"…`));
   try {
     const SQL = await sql();
@@ -214,8 +244,8 @@ async function start(dir: FileSystemDirectoryHandle, isNew: boolean, userName: s
       if (ok !== 'ok') throw new Error(`The library file looks damaged (${String(ok).slice(0, 80)}). Daily copies are in the "backups" folder: copy the newest one over sop-machine.db.`);
     }
     db.exec('PRAGMA foreign_keys = ON');
-    await remember(dir);
-    const state: BootState = { dir, folderName: dir.name, db, dbBytes: bytes?.length ?? 0, isNew, userName };
+    if (!readOnly) await remember(dir);
+    const state: BootState = { dir, folderName: dir.name, db, openDatabase: (b) => new SQL.Database(b), dbBytes: bytes?.length ?? 0, isNew, userName, readOnly };
     window.__SOP_BOOT = state;
     loadApp();
   } catch (e) {
@@ -240,8 +270,9 @@ async function main() {
 
   if (!window.showDirectoryPicker && !window.__SOP_TEST_DIR) {
     screen(
-      el('p', { className: 'err', textContent: 'This browser cannot save files to the USB stick.' }),
-      lead('Open this file in Microsoft Edge or Google Chrome: right-click "Open SOP Machine.html", choose Open with, then Microsoft Edge.'),
+      el('p', { className: 'warn', textContent: 'This browser cannot save to the USB stick, so SOP Machine opens read-only here: you can read, search and print SOPs, but not change them.' }),
+      button(`Open the "${DATA_FOLDER}" folder (read-only)`, () => openReadOnly()),
+      note('The browser may ask whether to "upload" the files: nothing leaves this PC. To edit SOPs, open "Open SOP Machine.html" in Microsoft Edge or Google Chrome (right-click it, Open with).'),
     );
     return;
   }
@@ -267,6 +298,7 @@ async function main() {
       lead('Write, design and print your SOPs. Everything is saved on this USB stick.'),
       button(`Open "${saved.name}"`, () => void openFolder(saved, false)),
       button('Choose a different folder', () => void pick(), false),
+      button('Open read-only (read and print only)', () => openReadOnly(), false),
       note('If the button does nothing, the USB stick may have a different drive letter today: choose the folder again.'),
     );
     return;

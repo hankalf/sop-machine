@@ -10,7 +10,7 @@ One place to write, design, approve and export **every warehouse SOP**, from WMS
 - **Import existing SOPs**: drop in your old PDF or Word SOPs (up to 25 at a time). Each one is rebuilt into the unified format and your template, keeping its steps, images and original numbers.
 - **PDF export** (default) and **Word (.docx)** export, with QR codes that link printed copies to the latest version and to videos.
 - **Document control**: draft → review → approved → archived, version numbers, revision history, scheduled review dates, "uncontrolled when printed" footer, DRAFT/OBSOLETE watermarks. Viewers only ever see the last approved version.
-- **Admin panel**: logo and branding, templates, export options, workflow and numbering, categories, users and roles, languages, email, AI settings, storage use and one-click backup.
+- **Admin panel**: logo and branding, templates, export options, workflow and numbering, categories, users and roles, languages, email, AI settings, storage use, and the whole library as one file to back up, restore or move between the server and the USB version.
 
 **On the floor**
 
@@ -66,7 +66,7 @@ Everything (app, database and uploaded files) runs in **one Railway service with
 
 **Sizing:** PDF export runs a headless Chromium. Give the service at least **1 GB RAM**. Videos use the most storage. Watch **Admin → Storage & backup** and grow the volume when needed.
 
-**Backups:** Admin → Storage & backup → *Download full backup* zips the database and every uploaded file. Railway can also take scheduled volume backups.
+**Backups:** Admin → Storage & backup → **Library file** → *Export library* zips the database and every uploaded file into one library file; *Restore from a library file* puts one back (the current library is kept in `data/backups` first). Railway can also take scheduled volume backups.
 
 > Keep the service at **1 replica**. The database is SQLite on the volume, which a single instance owns.
 
@@ -76,7 +76,7 @@ No part of the app depends on AI except the features that write for you. Without
 
 These need `ANTHROPIC_API_KEY`: **generate from a recording**, **generate from notes**, **import existing SOPs**, and **translate**. It is pay-as-you-go with no subscription. Estimated from list prices (not yet measured on real use): roughly 50 cents for a 5-minute screen recording and 10 to 30 cents for a translation or an import.
 
-There is no free, key-less service that reads screen recordings at a usable quality, so none is built in. A self-hosted open model would need a GPU server that costs more per month than the API does for normal use.
+There is no free, key-less service that reads screen recordings at a usable quality, so none is built into the server version. A self-hosted open model would need a GPU server that costs more per month than the API does for normal use. The **USB version** does have a free offline AI that runs on the PC itself (see [Offline AI](#offline-ai-usb-version)); it is slower and its drafts need more editing.
 
 ### First-time setup checklist
 1. **Admin → Branding**: upload your logo, set the company name.
@@ -97,7 +97,12 @@ There is no free, key-less service that reads screen recordings at a usable qual
 
 The same app, built to run entirely inside the web browser from a folder on a USB stick. There is no server and nothing to install: the page saves straight to a folder on the stick.
 
-**Build it** (on any computer with Node 22):
+**Get it.** GitHub builds it on every push (`.github/workflows/usb-version.yml`):
+
+- **Newest build:** Releases → **USB version (latest)** → `SOP-Machine-USB.zip` (updated on each push to the default branch).
+- **Any branch:** Actions → **USB version** → the run → **Artifacts** → `SOP-Machine-USB`.
+
+Or build it yourself on any computer with Node 22:
 
 ```bash
 npm run build:portable
@@ -108,31 +113,60 @@ This makes `dist-portable/SOP Machine/`. Copy that whole folder to the USB stick
 | | |
 | --- | --- |
 | `Open SOP Machine.html` | Double-click to start (opens in the web browser) |
-| `app/` | The app itself (about 7 MB) |
+| `app/` | The app itself (about 8 MB, plus 9 MB for the offline AI engines, loaded only when used) |
 | `SOP Data/` | Where your library is saved |
 | `README.txt` | Short instructions for the people using the stick |
 
 **Use it**
 
-1. Double-click **Open SOP Machine.html**. Use **Microsoft Edge** or **Google Chrome** (Edge is on every Windows PC). Firefox and Safari cannot save to folders.
+1. Double-click **Open SOP Machine.html**. Use **Microsoft Edge** or **Google Chrome** (Edge is on every Windows PC). Firefox and Safari cannot save to folders, so they open the library read-only (below).
 2. The first time, click **Choose the data folder**, pick **SOP Data** on the stick, and allow the page to edit files there. Type your name and click **Create library**.
 3. Next time, click **Open**. If the stick has a different drive letter on another PC, choose the folder again.
 
 The sidebar shows **Saved to SOP Data** once your changes are on the stick (a moment after each edit); wait for it before pulling the stick out. Only one browser tab can have the library open at a time.
 
-**What works:** writing and editing, the template designer, photos/screenshots/videos with markup, tables and colours, approvals and revisions, binders, training sign-off (recorded on that PC), checklists and records, corrective actions, scheduled checklists, the dashboard, translations, and every AI feature (with an API key and internet).
+**What works:** writing and editing, the template designer, photos/screenshots/videos with markup, tables and colours, approvals and revisions, binders, training sign-off (recorded on that PC), checklists and records, corrective actions, scheduled checklists, the dashboard, translations, and every AI feature (with the offline AI, or with an API key and internet).
 
 **What is different**
 
 - **PDF:** *Export PDF* opens the print window: choose **Save as PDF** (or **Microsoft Print to PDF**). The layout is the same as the server's PDFs. *Export Word* downloads a .docx as usual.
 - **Binders** are built as one document (cover, contents with page numbers, then each SOP in its own template) and printed the same way: *Print / Save as PDF*.
-- **Browsers:** Edge or Chrome only. Firefox and Safari cannot save to a folder you choose, so they cannot run the USB version (the server version works in all of them).
-- **AI:** add your Anthropic API key under **Admin → AI**; it is stored in the library on the stick. For narrated recordings, add an OpenAI or Groq key there too.
+- **Browsers:** Edge or Chrome to edit. Firefox and Safari cannot save to a folder you choose, so there the start screen offers **Open the "SOP Data" folder (read-only)**: pick the folder and you can read, search and print SOPs (and binders), but not change anything. The sidebar shows **Read-only copy**. The same option appears when company policy blocks saving. The server version works in every browser.
+- **AI:** choose the offline AI (below) or Claude under **Admin → AI**. For Claude, add your Anthropic API key there; it is stored in the library on the stick. For narrated recordings with Claude, add an OpenAI or Groq key too, or download the offline speech-to-text model.
 - **Videos** must be a format the browser plays (MP4/H.264 or WebM). The USB version cannot convert other formats, and HEIC photos are not supported.
 - **Not available:** phones and QR codes (station placards, sign-off and checklists on phones), email, user accounts and roles, and object storage. These need a server.
 - **Company IT policy** can block web pages from saving to folders. If the start screen says the browser is not allowed to save, ask IT to allow the File System Access API for files opened from removable drives.
 
+**Moving a library (one file).** **Admin → Data folder → Library file**: **Export library** saves the whole library (SOPs, revisions, pictures and videos, templates, records, settings) as one `.zip`; **Restore from a library file** replaces this library with one. The same card is under **Admin → Storage & backup** in the server version, and the file works in both directions: server to stick, stick to server, or stick to stick. On a restore the current library is saved first (`backups/before-restore-….db`); the people already set up stay (matched by email), and USB users brought into the server arrive disabled until an admin gives them a password. API keys and offline AI models are never in the file.
+
+**Editing PIN.** **Admin → Data folder → Editing PIN** for sticks that sit on shared PCs. With a PIN set, SOP Machine opens for reading: people can read and print approved SOPs, sign off, run checklists and take quizzes, but editing and Admin need **Unlock editing** (bottom left) and the PIN. **Lock editing** puts it back. Five wrong PINs block tries for 30 seconds, doubling each time. The PIN is saved (hashed) in the library, so it travels with it; it is a lock on the app, not encryption of the files.
+
 **Keeping it safe:** copy the **SOP Data** folder somewhere else now and then; that is a complete backup. SOP Machine also keeps a dated copy of the library file in `SOP Data/backups` for the last 7 days it was used. Anyone with the stick can read the SOPs (and use the API key), so treat it like any other company document.
+
+### Offline AI (USB version)
+
+The USB version can write SOPs with open models that run on the PC itself: no internet, no API key, nothing sent anywhere. Download them once under **Admin → AI** on a PC with internet; they are saved in `SOP Data/AI models` and work on any PC the stick goes to.
+
+| Model pack | Size | What it does |
+| --- | --- | --- |
+| Writer (standard): Qwen3 1.7B | 1.3 GB | Writes SOPs from notes, narration and old documents; quiz questions. Recommended. |
+| Writer (small and fast): Qwen3 0.6B | 0.4 GB | About 3× faster on slow PCs, rougher drafts |
+| Writer (large): Qwen3 4B | 2.5 GB | Best offline drafts; needs a PC with a graphics card to be practical |
+| Speech to text: Whisper base | 0.15 GB | Uses what you say while recording |
+| Translation, per language: Opus-MT | about 0.11 GB | Spanish, French, German, Vietnamese, Chinese, Arabic, Russian, Ukrainian, Hindi |
+| Translation, more languages: M2M100 418M | 0.64 GB | Portuguese, Polish, Korean, Tagalog, Haitian Creole, Swahili, Somali, Nepali, Burmese |
+
+**How the offline AI handles each job**
+
+- **Recordings:** it cannot see the screen, so **narrate while you record** ("click Receiving, then type the PO number…"). The narration is transcribed with timestamps, the writer turns it into steps, and each step gets the screenshot from the moment you described it. Without narration it writes from the notes you type; with neither, it lays out the key screenshots as steps for you to fill in.
+- **Notes:** written into the template as with Claude.
+- **Importing old SOPs:** reads the text of Word files and PDFs (not scanned pages) and places the pictures near the text they were next to.
+- **Translation:** sentence by sentence, keeping tables, bold labels (the English stays alongside), colours and `{placeholders}`.
+- **Quiz suggestions:** three-option questions from the SOP text.
+
+**Speed** (measured on a 4-core 2.3 GHz server CPU, one thread, no graphics card): the standard writer reads about 8 and writes about 4 tokens a second, so a short SOP took about 2½ minutes; the small writer took about 1½. A PC with a graphics card that the browser can use (WebGPU in Edge/Chrome) is several times faster. **Admin → AI → Test the speed** measures the PC in front of you. Speech-to-text runs at about 2× real time; translation takes about half a second per sentence.
+
+Engines: llama.cpp compiled to WebAssembly ([wllama](https://github.com/ngxson/wllama), MIT) for the writer, and [Transformers.js](https://github.com/huggingface/transformers.js) with ONNX Runtime Web (Apache 2.0 / MIT) for speech and translation. Models: Qwen3 (Apache 2.0), Whisper (MIT), Opus-MT (CC-BY 4.0, Helsinki-NLP), M2M100 (MIT). All files are pinned to one revision on Hugging Face so every stick gets the same models.
 
 ---
 
@@ -157,8 +191,14 @@ The sidebar shows **Saved to SOP Data** once your changes are on the stick (a mo
 | See sign-off rates and problem areas | **Dashboard** |
 | Print a binder | Library → **Export binder** |
 | Print or send | Open the SOP → **Export PDF** / **Export Word** |
+| See what changed between versions | Open the SOP → **Revision history → Compare versions** (or **Compare with now** on a revision) |
+| Move or back up the whole library | **Admin → Storage & backup → Library file** (USB: **Admin → Data folder**) |
 
 **Recording tips:** on Windows use `Win + Alt + R` (Game Bar) or Snipping Tool → Record; on a Mac use `⌘ + Shift + 5`. Go slowly and pause about a second after each click. Use test data where you can, and black out anything sensitive afterwards with **Redact**.
+
+**Editor preview:** on wide screens the editor shows the live PDF layout beside the form (hide it with **Hide preview**). On laptops and tablets narrower than 1024 px, **Preview** swaps the form for a full-width preview and **Edit** brings the form back.
+
+**Comparing versions** shows the older and newer version field by field, with removed words struck through in red and added words in green. Steps are matched even when they move (**Moved**, *Step 2 → 3*), and pictures that were added or removed are outlined. **Only show changes** hides everything that is the same.
 
 **Roles:** *Admin* (everything), *Editor* (create/edit/generate, submit for review), *Viewer* (read and export approved SOPs).
 
@@ -216,7 +256,7 @@ shared/   Types and defaults used by both
 
 Ideas for later, roughly in order of value:
 
-1. **Side-by-side revision compare**: highlight what changed between approved versions, and show that summary when people re-sign.
+1. **Show what changed when people re-sign**: put the compare summary in front of people who signed the old version.
 2. **Fix the SOP from the action**: when a corrective action shows the procedure itself is wrong, open a draft revision of that step straight from the action, so the fix and the document change stay linked.
 3. **Single sign-on** (Microsoft 365 / Google) so associates don't need separate passwords.
 4. **Offline floor mode**: an installable app that keeps approved SOPs and checklists working in trailers and cold storage with poor Wi-Fi.

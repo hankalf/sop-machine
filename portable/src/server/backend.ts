@@ -22,17 +22,20 @@ import { createJob, failInterruptedJobs, jobFile } from '../../../server/src/ser
 import { getSettings, publicBranding } from '../../../server/src/services/settings';
 import { seedTemplatesAndCategories } from '../../../server/src/services/templates';
 import { contentHash } from '../../../server/src/services/translations';
+import { isAiConfigured } from '../../../server/src/services/ai';
+import { offlineAiRouter, startOfflineAi } from '../ai/routes';
 import { HttpError, newId, parseBody } from '../../../server/src/util';
 import { z } from 'zod';
 import { bootState } from '../runtime/bootState';
 import * as vfs from '../runtime/vfs';
 import express, { Response, type Request, type UploadedFile } from '../shims/express';
-import { ensureAdmin, requireAuth, requireRole } from './auth';
+import { ensureAdmin, lockState, relock, requireAuth, requireRole, setPin, unlock } from './auth';
 import { resolveAsset } from './assets';
 import { config } from './config';
 import { resumeProcessing } from './media';
 import { PrintRequest } from './pdf';
 import { refreshTranscription } from './transcribe';
+import { exportLibrary } from './libraryExport';
 
 // ---------------------------------------------------------------------------
 // Keys for AI and speech-to-text live in the library's own database on the stick.
@@ -55,10 +58,11 @@ export function startBackend() {
   failInterruptedJobs();
   resumeProcessing();
   loadSecrets();
+  startOfflineAi();
   startAlerts();
   sopEvents.onSop('approved', (sop, by) => {
     const s = getSettings();
-    if (!s.languages.autoTranslate || !process.env.ANTHROPIC_API_KEY) return;
+    if (!s.languages.autoTranslate || !isAiConfigured()) return;
     const hash = contentHash(sop);
     for (const code of s.languages.enabled) {
       const exists = db.prepare('SELECT 1 FROM translations WHERE sop_id = ? AND language = ? AND source_hash = ?').get(sop.id, code, hash);
@@ -126,11 +130,26 @@ app.put('/api/portable/secrets', requireRole('admin'), (req, res) => {
   res.json({ anthropic: hint(getMeta(SECRET_KEYS.anthropic)), transcribe: hint(getMeta(SECRET_KEYS.transcribe)), transcribeUrl: getMeta(SECRET_KEYS.transcribeUrl) ?? '' });
 });
 
+app.get('/api/portable/lock', (_req, res) => res.json(lockState()));
+app.post('/api/portable/lock/unlock', (req, res) => res.json(unlock(parseBody(z.object({ pin: z.string().max(40) }), req as never).pin)));
+app.post('/api/portable/lock/lock', (_req, res) => res.json(relock()));
+app.put('/api/portable/lock', requireRole('admin'), (req, res) => {
+  const { pin } = parseBody(z.object({ pin: z.union([z.literal(''), z.string().regex(/^\d{4,8}$/, 'Use 4 to 8 digits')]) }), req as never);
+  res.json(setPin(pin));
+});
+app.use('/api/portable/ai', offlineAiRouter);
 app.use('/api/sops', sopsRouter);
 app.use('/api/media', mediaRouter);
 app.use('/api/templates', templatesRouter);
 app.use('/api/categories', categoriesRouter);
 app.use('/api/settings', settingsRouter);
+// The library file is built on the stick (see libraryExport.ts) rather than in memory.
+app.get('/api/system/backup', requireRole('admin'), async (_req, res) => {
+  const f = await exportLibrary();
+  res.setHeader('Content-Type', 'application/zip');
+  res.setHeader('Content-Disposition', `attachment; filename="${f.name}"`);
+  await res.sendFile(f.path);
+});
 app.use('/api/system', systemRouter);
 app.use('/api/users', usersRouter);
 app.use('/api/generate', generateRouter);
@@ -193,6 +212,8 @@ async function parseBody_(req: Request, body: BodyInit | null | undefined, conte
   req.body = text;
 }
 
+const READ_ONLY_ALLOWED = /^\/api\/(binders|portable\/lock\/lock)$/;
+
 export async function handle(method: string, url: string, headers: Headers, body: BodyInit | null | undefined): Promise<globalThis.Response> {
   const u = new URL(url, 'http://sop.local');
   const query: Record<string, string | string[]> = {};
@@ -220,6 +241,10 @@ export async function handle(method: string, url: string, headers: Headers, body
   };
   const res = new Response();
   try {
+    // Read-only copies (Firefox, locked-down PCs) never change the library. Binders are only built, not saved.
+    if (bootState().readOnly && !['GET', 'HEAD'].includes(method) && !READ_ONLY_ALLOWED.test(u.pathname)) {
+      throw new HttpError(403, 'This is a read-only copy, so changes cannot be saved. To edit, open SOP Machine in Microsoft Edge or Google Chrome.');
+    }
     await parseBody_(req, body, hdrs['content-type'] ?? '');
     void app.handle(req, res, req.path, (err) => {
       if (res.finished) return;

@@ -1,14 +1,13 @@
 import { useQuery } from '@tanstack/react-query';
-import { CheckCircle2, CloudUpload, Download, XCircle } from 'lucide-react';
+import { CheckCircle2, CloudUpload, XCircle } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
-import { api, downloadFile } from '../../api';
+import { api } from '../../api';
 import { useToast } from '../../components/Toast';
 import { Button, Card, formatBytes, PageLoader } from '../../components/ui';
+import { LibraryFileCard } from './LibraryFile';
 
 export default function SystemPage() {
   const info = useQuery({ queryKey: ['system'], queryFn: api.system });
-  const [downloading, setDownloading] = useState(false);
   const toast = useToast();
   const qc = useQueryClient();
   const moves = useQuery({
@@ -25,17 +24,6 @@ export default function SystemPage() {
   const d = info.data;
   const used = d.disk.uploadsBytes + d.disk.databaseBytes;
   const pct = d.disk.totalBytes ? Math.min(100, ((d.disk.totalBytes - (d.disk.freeBytes ?? 0)) / d.disk.totalBytes) * 100) : null;
-
-  const backup = async () => {
-    setDownloading(true);
-    try {
-      await downloadFile('/api/system/backup');
-    } catch (e) {
-      toast.error(e);
-    } finally {
-      setDownloading(false);
-    }
-  };
 
   return (
     <div className="grid max-w-5xl gap-6 lg:grid-cols-2">
@@ -91,12 +79,7 @@ export default function SystemPage() {
         </dl>
       </Card>
       <div className="space-y-6">
-        <Card title="Backup" description="Download the database and every uploaded file as one zip. Keep a copy off Railway.">
-          <Button variant="primary" icon={<Download className="size-4" />} loading={downloading} onClick={backup}>
-            Download full backup
-          </Button>
-          <p className="mt-3 text-xs text-slate-500">Railway can also take scheduled volume backups (service → Volume → Backups).</p>
-        </Card>
+        <LibraryFileCard />
         <Card title="Health" bodyClassName="space-y-2 text-sm">
           <Status ok={d.pdfEngine.ok} label="PDF engine" detail={d.pdfEngine.detail} />
           <Status ok={d.aiConfigured} label="AI generation" detail={d.aiConfigured ? d.aiModel : 'ANTHROPIC_API_KEY not set'} />

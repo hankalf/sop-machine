@@ -1,13 +1,15 @@
 /**
  * Builds the USB version into dist-portable/SOP Machine/:
  *   Open SOP Machine.html   start here (double-click; opens in Edge or Chrome)
- *   app/                    boot.js, sop-machine.js, sop-machine.css
+ *   app/                    boot.js, sop-machine.js, sop-machine.css, offline-ai.js
  *   SOP Data/               where the library is saved (pick this folder the first time)
  *   README.txt
  */
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import zlib from 'node:zlib';
+import * as esbuild from 'esbuild';
 
 const root = path.resolve(import.meta.dirname, '..');
 const out = path.join(root, 'dist-portable', 'SOP Machine');
@@ -17,6 +19,68 @@ const run = (mode) => execFileSync(vite, ['build', '--config', 'portable/vite.co
 fs.rmSync(path.join(root, 'dist-portable'), { recursive: true, force: true });
 run('boot');
 run('production');
+
+// ---------------------------------------------------------------------------
+// app/offline-ai.js: the offline AI engines, loaded only when AI is first used.
+// Their packages live in portable/node_modules (portable/package.json), away from the server's.
+// ---------------------------------------------------------------------------
+const aiDeps = path.join(root, 'portable', 'node_modules');
+if (!fs.existsSync(path.join(aiDeps, '@wllama', 'wllama')) || !fs.existsSync(path.join(aiDeps, '@huggingface', 'transformers'))) {
+  execFileSync('npm', ['ci', '--no-audit', '--no-fund'], { cwd: path.join(root, 'portable'), stdio: 'inherit' });
+}
+const gzBase64 = (file) => zlib.gzipSync(fs.readFileSync(file), { level: 9 }).toString('base64');
+
+// Speech and translation worker (Transformers.js + ONNX Runtime, CPU build: no SharedArrayBuffer on file://).
+const worker = await esbuild.build({
+  entryPoints: [path.join(root, 'portable/src/ai/worker-entry.ts')],
+  bundle: true,
+  format: 'iife',
+  platform: 'browser',
+  target: 'es2022',
+  minify: true,
+  write: false,
+  legalComments: 'none',
+  alias: { 'onnxruntime-web/webgpu': 'onnxruntime-web/wasm' },
+  // ONNX Runtime builds URLs from import.meta.url; a blob worker on file:// has no usable base.
+  define: { 'import.meta.url': JSON.stringify('https://sop-machine.invalid/ai/worker.js') },
+  nodePaths: [aiDeps],
+  logLevel: 'warning',
+});
+const ortWasm = path.join(aiDeps, 'onnxruntime-web/dist/ort-wasm-simd-threaded.wasm');
+const wllamaWasm = path.join(aiDeps, '@wllama/wllama/esm/wasm/wllama.wasm');
+
+await esbuild.build({
+  entryPoints: [path.join(root, 'portable/src/ai/bundle.ts')],
+  bundle: true,
+  format: 'iife',
+  platform: 'browser',
+  target: 'es2022',
+  minify: true,
+  legalComments: 'none',
+  outfile: path.join(root, 'dist-portable/app/offline-ai.js'),
+  nodePaths: [aiDeps],
+  logLevel: 'warning',
+  plugins: [
+    {
+      name: 'sop-ai-assets',
+      setup(b) {
+        b.onResolve({ filter: /^sop-ai:/ }, (a) => ({ path: a.path, namespace: 'sop-ai' }));
+        b.onLoad({ filter: /.*/, namespace: 'sop-ai' }, (a) => {
+          const value =
+            a.path === 'sop-ai:worker-source' ? worker.outputFiles[0].text : a.path === 'sop-ai:wllama-wasm' ? gzBase64(wllamaWasm) : gzBase64(ortWasm);
+          return { contents: `export default ${JSON.stringify(value)};`, loader: 'js' };
+        });
+        // wllama starts its worker as a module, which file:// pages cannot do; its code is a plain script.
+        b.onLoad({ filter: /@wllama[\\/]wllama[\\/]esm[\\/]index\.js$/ }, (a) => {
+          const src = fs.readFileSync(a.path, 'utf8');
+          const patched = src.replace('new Worker(workerURL, { type: "module" })', 'new Worker(workerURL)');
+          if (patched === src) throw new Error('wllama changed: could not switch its worker to a classic script');
+          return { contents: patched, loader: 'js' };
+        });
+      },
+    },
+  ],
+});
 
 fs.mkdirSync(out, { recursive: true });
 fs.renameSync(path.join(root, 'dist-portable', 'app'), path.join(out, 'app'));
@@ -50,7 +114,10 @@ fs.writeFileSync(
 sop-machine.db   the SOPs, templates, settings and records
 uploads/         photos, screenshots and videos
 derived/         smaller copies of pictures (rebuilt automatically if deleted)
-backups/         a copy of sop-machine.db from each of the last 7 days you used it
+backups/         a copy of sop-machine.db from each of the last 7 days you used it,
+                 and the library from before each restore
+exports/         the newest library file made with Export library (Admin > Data folder)
+AI models/       the offline AI, if you downloaded it (Admin > AI); safe to delete to free space
 
 To back up everything, copy this whole folder somewhere safe.
 Do not rename or edit the files in here by hand.
@@ -70,6 +137,10 @@ Starting
    When the browser asks whether the page may edit files there, choose "Edit files" / "Allow".
 3. Next time, just click "Open". If the stick got a different drive letter, choose the folder again.
 
+Firefox, Safari, or a PC where the browser is not allowed to save: click
+"Open the SOP Data folder (read-only)" and pick the "SOP Data" folder. You can read, search
+and print SOPs there, but not change them.
+
 Nothing is installed and no administrator rights are needed. Everything you make is saved in
 "SOP Data". Changes save automatically a moment after you make them; wait for "Saved" before
 pulling the stick out.
@@ -80,20 +151,35 @@ PDFs
 
 AI features
 Generating SOPs from recordings or notes, importing old SOPs, translating and quiz suggestions
-need an Anthropic API key and an internet connection. Add the key under Admin > AI.
-The key is stored in the SOP Data folder on this stick: keep the stick safe.
+can use either of two AIs. Choose under Admin > AI.
+
+- Offline AI: runs on the PC itself, with no internet and no key. Download it once under
+  Admin > AI on a PC with internet (the standard writer is 1.3 GB; speech-to-text and each
+  translation language are about 100-150 MB more). The models are saved in "SOP Data/AI models"
+  and go wherever the stick goes. It is slower (a few minutes per SOP), its drafts need more
+  checking, and it cannot see the screen in recordings: talk through each step while you record.
+- Claude: better and faster, reads the screen in recordings, but needs an Anthropic API key and
+  an internet connection. The key is stored in the SOP Data folder on this stick: keep it safe.
 
 Binders
 Library > Export binder builds one document with a cover, contents and every SOP. When it is
 ready, click "Print / Save as PDF" and save it the same way.
+
+Editing PIN
+Admin > Data folder > Editing PIN. With a PIN set, the stick opens for reading, signing off,
+checklists and quizzes; editing needs "Unlock editing" (bottom left) and the PIN.
+
+Moving the library
+Admin > Data folder > Library file. "Export library" saves everything as one .zip file;
+"Restore from a library file" loads one, from the server version or another stick.
 
 Not in the USB version
 Phone and QR-code features (station placards, sign-off and checklists on phones), email and
 user accounts need the server version.
 
 Backups
-Copy the "SOP Data" folder somewhere safe now and then. A dated copy of the library file is
-also kept in "SOP Data/backups" for the last 7 days you used it.
+Copy the "SOP Data" folder somewhere safe now and then, or use Export library. A dated copy
+of the library file is also kept in "SOP Data/backups" for the last 7 days you used it.
 `,
 );
 

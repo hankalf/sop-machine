@@ -6,6 +6,7 @@ import { api } from '../api';
 import { useAuth, useCan } from '../auth';
 import { PORTABLE } from '../portable';
 import { SaveIndicator } from './SaveIndicator';
+import { LockButton } from './EditLock';
 import { cx } from './ui';
 
 export function BrandMark({ compact }: { compact?: boolean }) {
@@ -91,6 +92,7 @@ export default function Layout() {
   const account = (
     <div className="border-t border-white/10 p-3">
       {PORTABLE && <SaveIndicator />}
+      {PORTABLE && <LockButton onDone={() => setOpen(false)} />}
       <NavLink to="/account" onClick={() => setOpen(false)} className="flex items-center gap-3 rounded-lg px-3 py-2 text-white/80 hover:bg-white/10">
         <UserCircle2 className="size-5" />
         <div className="min-w-0 flex-1 leading-tight">

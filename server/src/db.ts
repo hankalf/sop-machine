@@ -6,7 +6,8 @@ db.pragma('journal_mode = WAL');
 db.pragma('foreign_keys = ON');
 db.pragma('busy_timeout = 5000');
 
-const migrations: string[] = [
+/** Schema changes in order; a library at version n has had the first n applied. */
+export const MIGRATIONS: string[] = [
   // 1: initial schema
   `
   CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -290,8 +291,8 @@ function migrate() {
   const row = db.prepare('SELECT version FROM schema_version').get() as { version: number } | undefined;
   let current = row?.version ?? 0;
   if (!row) db.prepare('INSERT INTO schema_version (version) VALUES (0)').run();
-  while (current < migrations.length) {
-    const sql = migrations[current];
+  while (current < MIGRATIONS.length) {
+    const sql = MIGRATIONS[current];
     db.transaction(() => {
       db.exec(sql);
       db.prepare('UPDATE schema_version SET version = ?').run(current + 1);

@@ -353,7 +353,7 @@ async function runRecording(jobId: string, input: RecordingJobInput, user: User)
     if (settings.ai.useNarration && transcriptionConfigured) {
       progress(jobId, 31, 'Transcribing the narration');
       try {
-        const segments = await transcribeVideo(file);
+        const segments = await transcribeVideo(file, (share) => progress(jobId, 31 + share * 4, 'Transcribing the narration'));
         if (segments) {
           input.ctx.narration = formatTranscript(segments);
           narrationNote = ' and the narration';
@@ -365,7 +365,7 @@ async function runRecording(jobId: string, input: RecordingJobInput, user: User)
     }
 
     progress(jobId, 35, `Writing the SOP with AI from ${frames.length} frames${narrationNote} (this can take a few minutes)`);
-    const gen = await sopFromFrames(settings, frames, input.ctx);
+    const gen = await sopFromFrames(settings, frames, input.ctx, (pct, message) => progress(jobId, pct, message));
 
     progress(jobId, 85, 'Adding screenshots to the steps');
     const content = toContent(gen);
@@ -410,7 +410,7 @@ async function runNotes(jobId: string, input: NotesJobInput, user: User) {
   const pdf = input.pdfPath ? await fsp.readFile(input.pdfPath) : undefined;
   progress(jobId, 30, 'Writing the SOP with AI (this can take a minute or two)');
   try {
-    const gen = await sopFromText(settings, { text: input.text, pdf, ctx: input.ctx });
+    const gen = await sopFromText(settings, { text: input.text, pdf, ctx: input.ctx }, (pct, message) => progress(jobId, pct, message));
     const content = toContent(gen);
     const sop = createSop(
       { title: gen.title || input.ctx.processName || 'Untitled SOP', categoryId: input.categoryId, content, source: 'ai-notes', tags: gen.tags },
@@ -441,7 +441,7 @@ async function runImport(jobId: string, input: ImportJobInput, user: User) {
       text: doc.text || undefined,
       images: doc.images.map((im) => ({ data: im.preview, width: im.width, height: im.height, label: im.label })),
       categories,
-    });
+    }, (pct, message) => progress(jobId, pct, message));
 
     progress(jobId, 85, 'Placing images on the steps');
     const content = toContent(gen);
@@ -504,7 +504,7 @@ async function runTranslate(jobId: string, input: TranslateJobInput, user: User)
   const language = languageInfo(input.language);
   progress(jobId, 20, `Translating into ${language.name}`);
   const source = { content: sourceContent(sop), strings: sourceStrings(designFor(sop)) };
-  const result = await translateSop(settings, source, language);
+  const result = await translateSop(settings, source, language, (pct, message) => progress(jobId, pct, message));
   // The SOP may have been edited while translating; save against the text that was translated.
   const latest = getSop(input.sopId);
   if (JSON.stringify(sourceContent(latest)) !== JSON.stringify(source.content)) {

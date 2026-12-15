@@ -30,6 +30,7 @@ const SWAPS: Record<string, string> = {
   'server/src/render/assets.ts': 'portable/src/server/assets.ts',
   'server/src/render/binder.ts': 'portable/src/server/binder.ts',
   'server/src/routes/upload.ts': 'portable/src/server/upload.ts',
+  'server/src/services/libraryIo.ts': 'portable/src/server/libraryIo.ts',
 };
 
 const shim = (name: string) => p(`portable/src/shims/${name}`);

@@ -44,6 +44,53 @@ export interface PortableSecrets {
   transcribeUrl: string;
 }
 
+/** What a library restore brought in. */
+export interface RestoreResult {
+  counts: { sops: number; media: number; templates: number; users: number };
+  missingFiles: number;
+  safetyCopy: string;
+  from: 'server' | 'usb' | null;
+}
+
+/** One side of a revision comparison. */
+export interface ComparedVersion {
+  /** A revision id, or "current". */
+  ref: string;
+  version: string;
+  status: Sop['status'];
+  date: string;
+  summary: string;
+  by: string | null;
+  sop: Sop;
+}
+
+export interface SopComparison {
+  from: ComparedVersion;
+  to: ComparedVersion;
+  revisions: Revision[];
+}
+
+/** USB version: one offline AI model pack and its download state. */
+export interface OfflineAiPack {
+  id: string;
+  kind: 'writer' | 'speech' | 'translate';
+  label: string;
+  description: string;
+  bytes: number;
+  languages: string[];
+  credit: string;
+  installed: boolean;
+  download: { loaded: number; total: number; error: string | null; running: boolean } | null;
+}
+
+export interface OfflineAiState {
+  engine: 'offline' | 'claude';
+  writer: string;
+  activeWriter: string | null;
+  gpu: { available: boolean; enabled: boolean };
+  packs: OfflineAiPack[];
+}
+
 export class ApiError extends Error {
   constructor(
     public status: number,
@@ -144,6 +191,7 @@ export const api = {
     duplicate: (id: string) => post<Sop>(`/api/sops/${id}/duplicate`),
     setStatus: (id: string, body: { status: SopStatus; summary?: string; version?: string }) => post<Sop>(`/api/sops/${id}/status`, body),
     revisions: (id: string) => get<Revision[]>(`/api/sops/${id}/revisions`),
+    compare: (id: string, from: string, to: string) => get<SopComparison>(`/api/sops/${id}/compare${qs({ from, to })}`),
     renderUrl: (id: string, mode: 'web' | 'paged', version: string | number, lang: LangChoice = EN) =>
       `/api/sops/${id}/render?mode=${mode}&v=${encodeURIComponent(String(version))}${langQuery(lang)}`,
     exportUrl: (id: string, format: 'pdf' | 'docx', lang: LangChoice = EN) => `/api/sops/${id}/export?format=${format}${langQuery(lang)}`,
@@ -242,9 +290,24 @@ export const api = {
     info: () => get<{ folderName: string; databaseBytes: number; counts: { sops: number; media: number; templates: number } }>('/api/portable/info'),
     secrets: () => get<PortableSecrets>('/api/portable/secrets'),
     saveSecrets: (body: Partial<{ anthropic: string; transcribe: string; transcribeUrl: string }>) => put<PortableSecrets>('/api/portable/secrets', body),
+    lock: {
+      state: () => get<{ pinSet: boolean; unlocked: boolean; readOnly: boolean }>('/api/portable/lock'),
+      unlock: (pin: string) => post<{ pinSet: boolean; unlocked: boolean }>('/api/portable/lock/unlock', { pin }),
+      lock: () => post<{ pinSet: boolean; unlocked: boolean }>('/api/portable/lock/lock'),
+      setPin: (pin: string) => put<{ pinSet: boolean; unlocked: boolean }>('/api/portable/lock', { pin }),
+    },
+    ai: {
+      state: () => get<OfflineAiState>('/api/portable/ai'),
+      save: (body: Partial<{ engine: 'offline' | 'claude'; writer: string; gpu: boolean }>) => put<OfflineAiState>('/api/portable/ai', body),
+      download: (id: string) => post<OfflineAiState>(`/api/portable/ai/packs/${id}/download`),
+      cancel: (id: string) => post<OfflineAiState>(`/api/portable/ai/packs/${id}/cancel`),
+      remove: (id: string) => del<OfflineAiState>(`/api/portable/ai/packs/${id}`),
+      test: () => post<{ seconds: number; tokensPerSecond: number; device: 'gpu' | 'cpu'; sample: string }>('/api/portable/ai/test'),
+    },
   },
   system: () => get<SystemInfo>('/api/system'),
   migrateStorage: () => post<GenerationJob>('/api/system/storage/migrate'),
+  restoreLibrary: (form: FormData, onProgress?: (pct: number) => void) => uploadForm<RestoreResult>('/api/system/restore', form, onProgress),
   testEmail: (to: string) => post('/api/settings/test-email', { to }),
   notifications: () => get<{ id: string; kind: string; recipients: string; subject: string; status: string; error: string | null; createdAt: string }[]>('/api/settings/notifications'),
   stations: {
@@ -286,7 +349,7 @@ export const api = {
     },
   },
   generate: {
-    status: () => get<{ configured: boolean }>('/api/generate/status'),
+    status: () => get<{ configured: boolean; offline?: boolean }>('/api/generate/status'),
     recording: (form: FormData, onProgress?: (pct: number) => void) => uploadForm<GenerationJob>('/api/generate/recording', form, onProgress),
     notes: (form: FormData, onProgress?: (pct: number) => void) => uploadForm<GenerationJob>('/api/generate/notes', form, onProgress),
     import: (form: FormData, onProgress?: (pct: number) => void) => uploadForm<GenerationJob[]>('/api/generate/import', form, onProgress),

@@ -263,7 +263,17 @@ export default function SopViewPage() {
             )}
           </Card>
 
-          <Card title={<span className="flex items-center gap-1.5"><History className="size-4" /> Revision history</span>} bodyClassName="p-0">
+          <Card
+            title={<span className="flex items-center gap-1.5"><History className="size-4" /> Revision history</span>}
+            actions={
+              isEditor && !!revisions.data?.length && (
+                <Link to={`/sops/${id}/compare`} className="text-xs font-medium text-brand hover:underline">
+                  Compare versions
+                </Link>
+              )
+            }
+            bodyClassName="p-0"
+          >
             {!revisions.data?.length ? (
               <p className="px-5 py-4 text-sm text-slate-500">No approved revisions yet.</p>
             ) : (
@@ -278,9 +288,14 @@ export default function SopViewPage() {
                     <div className="mt-1 flex items-center justify-between text-xs text-slate-500">
                       <span>{r.createdByName}</span>
                       {isEditor && (
-                        <button className="font-medium text-brand hover:underline" onClick={() => downloadFile(`/api/sops/${id}/revisions/${r.id}/export?format=pdf`).catch(toast.error)}>
-                          PDF of this version
-                        </button>
+                        <span className="flex gap-3">
+                          <Link to={`/sops/${id}/compare?from=${r.id}&to=current`} className="font-medium text-brand hover:underline">
+                            Compare with now
+                          </Link>
+                          <button className="font-medium text-brand hover:underline" onClick={() => downloadFile(`/api/sops/${id}/revisions/${r.id}/export?format=pdf`).catch(toast.error)}>
+                            PDF
+                          </button>
+                        </span>
                       )}
                     </div>
                   </li>

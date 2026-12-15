@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, ArrowLeft, Check, CloudOff, Eye, EyeOff, Loader2 } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Check, CloudOff, Eye, EyeOff, Loader2, Pencil } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import type { MediaItem, Sop, SopContent } from '@shared/types';
@@ -32,7 +32,11 @@ export default function SopEditorPage() {
   const [saveError, setSaveError] = useState<unknown>(null);
   const [savedAt, setSavedAt] = useState(0);
   const [media, setMedia] = useState<Map<string, MediaItem>>(new Map());
-  const [showPreview, setShowPreview] = useState(() => localStorage.getItem('sop:editor-preview') !== 'off' && window.innerWidth >= 1280);
+  // Wide screens: editor and print preview side by side (on unless turned off). Narrow screens: one at a time.
+  const wide = useMinWidth(1024);
+  const [sideBySide, setSideBySide] = useState(() => localStorage.getItem('sop:editor-preview') !== 'off');
+  const [narrowPreview, setNarrowPreview] = useState(false);
+  const showPreview = wide ? sideBySide : narrowPreview;
   const [focusTarget, setFocusTarget] = useState<string | null>(null);
   const [tagsText, setTagsText] = useState('');
 
@@ -160,7 +164,8 @@ export default function SopEditorPage() {
   const previewKey = useDebounced(savedAt, 300);
 
   const togglePreview = () => {
-    setShowPreview((v) => {
+    if (!wide) return setNarrowPreview((v) => !v);
+    setSideBySide((v) => {
       localStorage.setItem('sop:editor-preview', v ? 'off' : 'on');
       return !v;
     });
@@ -188,8 +193,8 @@ export default function SopEditorPage() {
           <div className="truncate text-sm font-semibold">{doc.title || 'Untitled'}</div>
         </div>
         <SaveIndicator state={saveState} />
-        <Button size="sm" variant="ghost" onClick={togglePreview} icon={showPreview ? <EyeOff className="size-4" /> : <Eye className="size-4" />} className="hidden md:inline-flex">
-          {showPreview ? 'Hide preview' : 'Show preview'}
+        <Button size="sm" variant="ghost" onClick={togglePreview} icon={wide ? (showPreview ? <EyeOff className="size-4" /> : <Eye className="size-4" />) : showPreview ? <Pencil className="size-4" /> : <Eye className="size-4" />}>
+          {wide ? (showPreview ? 'Hide preview' : 'Show preview') : showPreview ? 'Edit' : 'Preview'}
         </Button>
         <Button
           size="sm"
@@ -205,8 +210,8 @@ export default function SopEditorPage() {
         </Button>
       </header>
 
-      <div className={cx('grid min-h-0 flex-1', showPreview ? 'md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] 2xl:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]' : 'grid-cols-1')}>
-        <div className="min-h-0 overflow-y-auto scrollbar-thin">
+      <div className={cx('grid min-h-0 flex-1', wide && showPreview ? 'grid-cols-[minmax(0,1fr)_minmax(0,1fr)] 2xl:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]' : 'grid-cols-1')}>
+        <div className={cx('min-h-0 overflow-y-auto scrollbar-thin', !wide && showPreview && 'hidden')}>
           <div className="mx-auto max-w-3xl space-y-5 p-4 sm:p-6">
             {saveState === 'error' && <ErrorText error={saveError} />}
             {wasApproved && (
@@ -353,7 +358,7 @@ export default function SopEditorPage() {
         </div>
 
         {showPreview && (
-          <div className="hidden min-h-0 border-l border-slate-300 md:block">
+          <div className={cx('min-h-0', wide && 'border-l border-slate-300')}>
             <LivePreview src={api.sops.renderUrl(id, 'paged', previewKey)} paged className="size-full" scrollTarget={focusTarget} />
           </div>
         )}
@@ -417,4 +422,18 @@ function ChecklistCard({ value, onChange }: { value: ChecklistConfig; onChange: 
       <Toggle checked={value.requireSignature} onChange={(requireSignature) => set({ requireSignature })} label="Require a typed signature to finish" />
     </Card>
   );
+}
+
+/** True while the window is at least `px` wide (follows resizing and zoom). */
+function useMinWidth(px: number) {
+  const query = `(min-width: ${px}px)`;
+  const [match, setMatch] = useState(() => window.matchMedia(query).matches);
+  useEffect(() => {
+    const mq = window.matchMedia(query);
+    const on = () => setMatch(mq.matches);
+    on();
+    mq.addEventListener('change', on);
+    return () => mq.removeEventListener('change', on);
+  }, [query]);
+  return match;
 }

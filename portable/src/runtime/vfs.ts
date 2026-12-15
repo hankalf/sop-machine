@@ -115,6 +115,31 @@ export async function writeFile(path: string, data: Data): Promise<void> {
   known.set(p, blob.size);
 }
 
+/**
+ * Write a big file in pieces (model downloads). Nothing replaces the old file until close();
+ * an abandoned writer leaves the old file as it was.
+ */
+export async function openWriter(path: string): Promise<{ write: (chunk: Uint8Array) => Promise<void>; close: () => Promise<void>; abort: () => Promise<void> }> {
+  const p = norm(path);
+  if (isTmp(p)) throw new FsError('EPERM', 'Big files cannot be written to the temporary folder');
+  forgetUrl(p);
+  const w = await (await fileHandle(p, true)).createWritable();
+  let size = 0;
+  return {
+    write: async (chunk) => {
+      await w.write(chunk as BlobPart);
+      size += chunk.byteLength;
+    },
+    close: async () => {
+      await w.close();
+      known.set(p, size);
+    },
+    abort: async () => {
+      await w.abort().catch(() => undefined);
+    },
+  };
+}
+
 export async function mkdir(path: string, _opts?: unknown): Promise<void> {
   const p = norm(path);
   if (isTmp(p)) {

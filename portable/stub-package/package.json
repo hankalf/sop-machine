@@ -1,0 +1,6 @@
+{
+  "name": "node-only-stub",
+  "version": "1.0.0",
+  "description": "Stands in for Node-only packages (onnxruntime-node, sharp) that the browser build never uses.",
+  "main": "index.js"
+}

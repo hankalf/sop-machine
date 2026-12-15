@@ -34,6 +34,7 @@ export const saveStatus = () => status;
 export const hasUnsavedChanges = () => dirty || saving !== null;
 
 export function markDirty() {
+  if (bootState().readOnly) return; // nothing is saved in read-only mode
   if (!dirty) firstDirtyAt = Date.now();
   dirty = true;
   if (status !== 'saving') emit('pending');

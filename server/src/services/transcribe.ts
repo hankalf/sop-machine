@@ -49,7 +49,7 @@ async function maxVolume(file: string): Promise<number | null> {
 const CHUNK_SECONDS = 600;
 
 /** Returns timed narration, or null when the video has no meaningful audio. */
-export async function transcribeVideo(file: string): Promise<TranscriptSegment[] | null> {
+export async function transcribeVideo(file: string, _progress?: (share: number) => void): Promise<TranscriptSegment[] | null> {
   if (!transcriptionConfigured) return null;
   const info = await probe(file);
   if (!info.hasAudio) return null;

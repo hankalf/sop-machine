@@ -20,7 +20,9 @@ import { listNotifications, sendTestEmail } from '../services/notifications';
 import { checkBucket } from '../services/storage';
 import { badRequest, parseBody } from '../util';
 import { z } from 'zod';
-import { upload } from './upload';
+import { restoreUpload, upload } from './upload';
+import { libraryFileName, libraryManifest, restoreLibrary } from '../services/library';
+import { exportSnapshot } from '../services/libraryIo';
 
 export const settingsRouter = Router();
 
@@ -123,17 +125,17 @@ systemRouter.get('/', async (_req, res) => {
   res.json(info);
 });
 
-/** Download everything (database + uploaded files) as a zip. */
+/** Download everything (database + uploaded files) as one library file (a zip the USB version can open too). */
 systemRouter.get('/backup', async (_req, res) => {
   const snapshot = path.join(config.tmpDir, `backup-${Date.now()}.db`);
-  await db.backup(snapshot);
-  const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
+  await exportSnapshot(snapshot);
   res.setHeader('Content-Type', 'application/zip');
-  res.setHeader('Content-Disposition', `attachment; filename="sop-machine-backup-${stamp}.zip"`);
+  res.setHeader('Content-Disposition', `attachment; filename="${libraryFileName('server')}"`);
   const zip = archiver('zip', { zlib: { level: 1 } });
   zip.on('error', (err) => res.destroy(err));
   res.on('close', () => void fsp.rm(snapshot, { force: true }));
   zip.pipe(res);
+  zip.append(JSON.stringify(libraryManifest('server'), null, 2), { name: 'manifest.json' });
   zip.file(snapshot, { name: 'sop-machine.db' });
   for (const m of allMediaFiles()) {
     try {
@@ -143,4 +145,14 @@ systemRouter.get('/backup', async (_req, res) => {
     }
   }
   await zip.finalize();
+});
+
+/** Replace the library with one from a library file (from this server, another one, or a USB stick). */
+systemRouter.post('/restore', restoreUpload.single('backup'), async (req, res) => {
+  if (!req.file) throw badRequest('Choose a library file (.zip).');
+  try {
+    res.json(await restoreLibrary(req.file.path, config.offline ? 'usb' : 'server'));
+  } finally {
+    await fsp.rm(req.file.path, { force: true });
+  }
 });

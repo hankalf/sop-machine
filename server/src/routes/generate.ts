@@ -5,7 +5,7 @@ import mammoth from 'mammoth';
 import { z } from 'zod';
 import { requireRole } from '../auth';
 import { config } from '../config';
-import { API_KEY_HINT, isAiConfigured } from '../services/ai';
+import { API_KEY_HINT, aiIsOffline, isAiConfigured } from '../services/ai';
 import type { JobType } from '../../../shared/types';
 import { createJob, getJob, jobFile, listJobs } from '../services/generator';
 import { contentDisposition } from '../render/export';
@@ -27,7 +27,7 @@ const ctxSchema = z.object({
 });
 
 generateRouter.get('/status', (_req, res) => {
-  res.json({ configured: isAiConfigured() });
+  res.json({ configured: isAiConfigured(), offline: aiIsOffline() });
 });
 
 function requireAi() {

@@ -1,0 +1,13 @@
+{
+  "name": "sop-machine-usb-ai",
+  "private": true,
+  "description": "Build-only dependencies for the USB version's offline AI. Kept apart from the main package so the server deploy stays small. Installed by build.mjs.",
+  "devDependencies": {
+    "@huggingface/transformers": "4.3.2",
+    "@wllama/wllama": "4.0.0"
+  },
+  "overrides": {
+    "onnxruntime-node": "file:./stub-package",
+    "sharp": "file:./stub-package"
+  }
+}

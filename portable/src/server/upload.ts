@@ -32,3 +32,11 @@ export const upload = {
   },
   none: () => (_req: Request, _res: Response, next: NextFunction) => next(),
 };
+
+/** Library restores: one big file, no size limit (it is read straight from the picked file). */
+export const restoreUpload = {
+  single: (field: string) => (req: Request, _res: Response, next: NextFunction) => {
+    req.file = (req.uploads ?? []).find((f) => f.fieldname === field);
+    next();
+  },
+};

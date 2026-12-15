@@ -7,9 +7,13 @@ export interface BootState {
   folderName: string;
   /** The open database (sql.js, in memory; saved back to the folder by dbStore). */
   db: SqlJsDatabase;
+  /** Opens another database (e.g. the one inside a library file being restored). */
+  openDatabase: (bytes?: Uint8Array) => SqlJsDatabase;
   /** Size of sop-machine.db when it was opened (0 for a new library). */
   dbBytes: number;
   isNew: boolean;
+  /** Opened read-only (a browser or PC that cannot write to folders): nothing is ever saved. */
+  readOnly: boolean;
   /** Name for the local account (asked once, for a new library). */
   userName: string;
 }

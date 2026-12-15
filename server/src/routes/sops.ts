@@ -30,7 +30,7 @@ import { suggestQuiz } from '../services/ai';
 import { publicQuestions } from '../services/quiz';
 import { getSettings as settingsNow } from '../services/settings';
 import { recordView } from '../services/views';
-import { badRequest, forbidden, newId, param, parseBody } from '../util';
+import { badRequest, forbidden, newId, notFound, param, parseBody } from '../util';
 
 export const sopsRouter = Router();
 
@@ -288,6 +288,19 @@ sopsRouter.get('/:id/export', async (req, res) => {
   res.setHeader('Content-Type', file.contentType);
   res.setHeader('Content-Disposition', contentDisposition(file.filename, req.query.inline === '1'));
   res.send(file.data);
+});
+
+/** Two versions of an SOP for a side-by-side comparison: approved revisions, or "current" (the latest text). */
+sopsRouter.get('/:id/compare', requireRole('editor'), (req, res) => {
+  const sop = getSop(param(req, 'id'));
+  const revisions = listRevisions(sop.id);
+  const pick = (ref: unknown) => {
+    if (!ref || ref === 'current') return { ref: 'current', version: sop.version, status: sop.status, date: sop.updatedAt, summary: '', by: null, sop };
+    const rev = revisions.find((r) => r.id === ref);
+    if (!rev) throw notFound('Revision not found');
+    return { ref: rev.id, version: rev.version, status: 'approved' as const, date: rev.createdAt, summary: rev.summary, by: rev.createdByName, sop: getRevisionSnapshot(rev.id) };
+  };
+  res.json({ from: pick(req.query.from), to: pick(req.query.to), revisions });
 });
 
 sopsRouter.get('/:id/revisions/:revisionId/export', async (req, res) => {

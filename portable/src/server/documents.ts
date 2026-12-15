@@ -159,6 +159,34 @@ async function pdfImages(pdf: Uint8Array): Promise<{ data: Buffer; label: string
   return out;
 }
 
+/** The text of each page (for the offline AI, which cannot read PDFs itself). */
+export async function pdfPagesText(pdf: Uint8Array, maxPages = MAX_PDF_PAGES): Promise<string[]> {
+  const task = pdfjs.getDocument({ data: pdf.slice(), disableFontFace: true });
+  const doc = await task.promise;
+  const pages: string[] = [];
+  try {
+    for (let n = 1; n <= Math.min(doc.numPages, maxPages); n++) {
+      const page = await doc.getPage(n);
+      const tc = await page.getTextContent();
+      let text = '';
+      let lastY: number | null = null;
+      for (const item of tc.items as { str?: string; transform?: number[]; hasEOL?: boolean }[]) {
+        if (typeof item.str !== 'string') continue;
+        const y = item.transform?.[5] ?? null;
+        if (lastY !== null && y !== null && Math.abs(y - lastY) > 2 && !text.endsWith('\n')) text += '\n';
+        text += item.str;
+        if (item.hasEOL) text += '\n';
+        lastY = y;
+      }
+      pages.push(text.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim());
+      page.cleanup();
+    }
+  } finally {
+    await task.destroy();
+  }
+  return pages;
+}
+
 interface PdfImage {
   width: number;
   height: number;

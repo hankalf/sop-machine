@@ -1,9 +1,12 @@
 /**
  * Speech-to-text for narrated recordings in the USB version. The browser decodes the audio track
- * (WebAudio), mixes it to 16 kHz mono and sends 10-minute WAV chunks to the same
- * OpenAI-compatible transcription API as the server (OpenAI or Groq). The key is set under
- * Admin → AI and kept in the library.
+ * (WebAudio) and mixes it to 16 kHz mono. Then either:
+ *   - the offline speech model on the stick (Whisper, when downloaded under Admin → AI), or
+ *   - the same OpenAI-compatible transcription API as the server (OpenAI or Groq), in 10-minute
+ *     WAV chunks. The key is set under Admin → AI and kept in the library.
  */
+import { offlineChosen, speechPack } from '../ai/config';
+import { transcribe as transcribeOffline } from '../ai/engines';
 import * as vfs from '../runtime/vfs';
 
 export interface TranscriptSegment {
@@ -28,10 +31,14 @@ function settings() {
 export let transcriptionConfigured = false;
 export let transcriptionModel: string | null = null;
 
+/** Offline when the offline AI is chosen (or there is no key) and the speech model is on the stick. */
+const useOffline = () => !!speechPack() && (offlineChosen() || !settings().configured);
+
 export function refreshTranscription() {
   const s = settings();
-  transcriptionConfigured = s.configured;
-  transcriptionModel = s.configured ? s.model : null;
+  const offline = useOffline();
+  transcriptionConfigured = offline || s.configured;
+  transcriptionModel = offline ? 'Whisper base, offline on this PC' : s.configured ? s.model : null;
 }
 
 async function decodeMono(file: string): Promise<AudioBuffer | null> {
@@ -83,13 +90,18 @@ function wav(samples: Float32Array): Blob {
 }
 
 /** Timed narration, or null when the video has no meaningful audio. */
-export async function transcribeVideo(file: string): Promise<TranscriptSegment[] | null> {
+export async function transcribeVideo(file: string, progress?: (share: number) => void): Promise<TranscriptSegment[] | null> {
   const s = settings();
-  if (!s.configured) return null;
+  const offline = useOffline();
+  if (!offline && !s.configured) return null;
   const audio = await decodeMono(file);
   if (!audio) return null;
   const pcm = audio.getChannelData(0);
   if (peakDb(pcm) < -45) return null; // silent track (common in screen recordings)
+  if (offline) {
+    const chunks = await transcribeOffline(speechPack()!, pcm.slice(), progress);
+    return chunks.length ? chunks : null;
+  }
   const duration = pcm.length / RATE;
   const segments: TranscriptSegment[] = [];
   for (let start = 0; start < Math.max(duration, 1); start += CHUNK_SECONDS) {

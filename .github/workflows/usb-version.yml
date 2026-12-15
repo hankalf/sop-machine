@@ -1,0 +1,65 @@
+# Builds the USB version on every push. The zip is attached to the run (Actions → this run →
+# Artifacts). Pushes to the default branch also replace the "usb-latest" release, so the newest
+# build is always at: Releases → USB version (latest) → SOP-Machine-USB.zip.
+name: USB version
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: write # to publish the usb-latest release
+
+concurrency:
+  group: usb-version-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            portable/package-lock.json
+
+      - name: Install
+        run: |
+          npm ci --no-audit --no-fund
+          npm ci --no-audit --no-fund --prefix portable
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Build the USB version
+        run: npm run build:portable
+
+      - name: Zip it
+        run: |
+          cd dist-portable
+          zip -qr ../SOP-Machine-USB.zip "SOP Machine"
+          ls -l ../SOP-Machine-USB.zip
+
+      # The download from the run page is already a zip, so the folder is uploaded as it is.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SOP-Machine-USB
+          path: dist-portable/
+          retention-days: 30
+
+      - name: Publish as the latest USB release
+        if: github.ref_name == github.event.repository.default_branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete usb-latest --yes --cleanup-tag 2>/dev/null || true
+          gh release create usb-latest SOP-Machine-USB.zip \
+            --target "$GITHUB_SHA" \
+            --title "USB version (latest)" \
+            --notes "Built from ${GITHUB_SHA::7} on $(date -u +'%Y-%m-%d %H:%M') UTC. Unzip, copy the SOP Machine folder to a USB stick and open Open SOP Machine.html in Edge or Chrome."

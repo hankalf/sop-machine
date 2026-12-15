@@ -8,6 +8,7 @@ import LibraryPage from './pages/LibraryPage';
 import LoginPage from './pages/LoginPage';
 import SopEditorPage from './pages/SopEditorPage';
 import SopViewPage from './pages/SopViewPage';
+import SopComparePage from './pages/SopComparePage';
 import AdminLayout from './pages/admin/AdminLayout';
 import BrandingSettings from './pages/admin/BrandingSettings';
 import CategoriesSettings from './pages/admin/CategoriesSettings';
@@ -70,6 +71,7 @@ export default function App() {
       <Route element={<Layout />}>
         <Route path="/" element={<LibraryPage />} />
         <Route path="/sops/:id" element={<SopViewPage />} />
+        <Route path="/sops/:id/compare" element={<RequireRole role="editor"><SopComparePage /></RequireRole>} />
         <Route path="/generate" element={<RequireRole role="editor"><GeneratePage /></RequireRole>} />
         <Route path="/account" element={<AccountPage />} />
         <Route path="/training" element={<RequireRole role="editor"><TrainingPage /></RequireRole>} />

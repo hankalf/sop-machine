@@ -5,7 +5,7 @@
 import bcrypt from 'bcryptjs';
 import type { NextFunction, Request, Response } from 'express';
 import type { Role, User } from '../../../shared/types';
-import { db } from '../../../server/src/db';
+import { db, getMeta, setMeta } from '../../../server/src/db';
 import { HttpError, newId, nowIso } from '../../../server/src/util';
 import { bootState } from '../runtime/bootState';
 import { config } from './config';
@@ -57,7 +57,55 @@ function localUser(): User {
     ensureAdmin();
     return localUser();
   }
-  return toUser(row);
+  const user = toUser(row);
+  // Read-only copies, and libraries with an editing PIN until someone unlocks them, are for reading.
+  if (!lockState().unlocked) user.role = 'viewer';
+  return user;
+}
+
+// ---------------------------------------------------------------------------
+// Editing PIN: keeps casual users from changing SOPs. It is saved (hashed) in the library, so it
+// travels with it. It is a lock on the app, not encryption: the files themselves are not protected.
+
+const PIN_KEY = 'edit_pin';
+let unlocked = false;
+let failures = 0;
+let blockedUntil = 0;
+
+export function lockState() {
+  const pinSet = !!getMeta(PIN_KEY);
+  const readOnly = bootState().readOnly;
+  return { pinSet, readOnly, unlocked: !readOnly && (!pinSet || unlocked) };
+}
+
+export function unlock(pin: string) {
+  const hash = getMeta(PIN_KEY);
+  if (bootState().readOnly) throw new HttpError(400, 'This is a read-only copy. To edit, open SOP Machine in Microsoft Edge or Google Chrome.');
+  if (!hash) return lockState();
+  if (Date.now() < blockedUntil) throw new HttpError(429, `Too many wrong PINs. Try again in ${Math.ceil((blockedUntil - Date.now()) / 1000)} seconds.`);
+  if (!bcrypt.compareSync(pin, hash)) {
+    failures++;
+    if (failures >= 5) {
+      blockedUntil = Date.now() + 30_000 * 2 ** Math.min(failures - 5, 5);
+    }
+    throw new HttpError(400, 'That PIN is not right.');
+  }
+  failures = 0;
+  unlocked = true;
+  return lockState();
+}
+
+export function relock() {
+  unlocked = false;
+  return lockState();
+}
+
+/** Sets or (with '') removes the PIN. Only while unlocked, i.e. as the administrator. */
+export function setPin(pin: string) {
+  if (pin) setMeta(PIN_KEY, hashPassword(pin));
+  else db.prepare('DELETE FROM meta WHERE key = ?').run(PIN_KEY);
+  unlocked = true;
+  return lockState();
 }
 
 export function verifyLogin(): User | null {

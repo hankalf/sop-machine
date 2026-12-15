@@ -6,6 +6,11 @@ import { validTimeZone } from './zoned';
 
 let cache: AppSettings | null = null;
 
+/** Forget the cached settings (after a library restore). */
+export function reloadSettings() {
+  cache = null;
+}
+
 export function getSettings(): AppSettings {
   if (cache) return cache;
   const raw = getMeta('settings');

@@ -14,7 +14,7 @@ import { portableHooks } from '../../client/src/portable';
 import '../../client/src/index.css';
 import { installDomUrlResolver } from './runtime/assetUrls';
 import { bootState } from './runtime/bootState';
-import { installSaveGuards, onSaveStatus } from './runtime/dbStore';
+import { flush, installSaveGuards, onSaveStatus } from './runtime/dbStore';
 import { installFetchShim } from './runtime/fetchShim';
 import { loadFrame } from './runtime/frames';
 import { handlePrintResponse } from './runtime/print';
@@ -28,6 +28,8 @@ portableHooks.loadFrame = loadFrame;
 portableHooks.handleDownload = handlePrintResponse;
 portableHooks.onSaveStatus = onSaveStatus;
 portableHooks.folderName = bootState().folderName;
+portableHooks.saveNow = flush;
+portableHooks.readOnly = bootState().readOnly;
 
 const queryClient = new QueryClient({
   defaultOptions: {
