@@ -1,7 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { AlarmClock, BookMarked, BookOpen, FileText, FileUp, LayoutGrid, List, ListChecks, Plus, Search, Sparkles } from 'lucide-react';
 import { BinderModal } from '../components/BinderModal';
-import { PORTABLE } from '../portable';
 import { useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import type { Category, SopSummary } from '@shared/types';
@@ -66,18 +65,16 @@ export default function LibraryPage() {
           <h1 className="text-2xl font-bold tracking-tight">SOP Library</h1>
           <p className="text-sm text-slate-500">Every standard operating procedure in one place, from computer systems to the trailer dock.</p>
         </div>
-        {!isEditor && !PORTABLE && (
+        {!isEditor && (
           <Button icon={<BookMarked className="size-4" />} onClick={() => setBinder(true)}>
             Export binder
           </Button>
         )}
         {isEditor && (
           <div className="flex flex-wrap gap-2">
-            {!PORTABLE && (
-              <Button icon={<BookMarked className="size-4" />} onClick={() => setBinder(true)}>
-                Export binder
-              </Button>
-            )}
+            <Button icon={<BookMarked className="size-4" />} onClick={() => setBinder(true)}>
+              Export binder
+            </Button>
             <Link to="/generate?tab=import">
               <Button icon={<FileUp className="size-4" />}>Import existing SOPs</Button>
             </Link>

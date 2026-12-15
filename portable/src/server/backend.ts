@@ -18,7 +18,7 @@ import { templatesRouter } from '../../../server/src/routes/templates';
 import { usersRouter } from '../../../server/src/routes/users';
 import { startAlerts } from '../../../server/src/services/alerts';
 import { sopEvents } from '../../../server/src/services/events';
-import { createJob, failInterruptedJobs } from '../../../server/src/services/generator';
+import { createJob, failInterruptedJobs, jobFile } from '../../../server/src/services/generator';
 import { getSettings, publicBranding } from '../../../server/src/services/settings';
 import { seedTemplatesAndCategories } from '../../../server/src/services/templates';
 import { contentHash } from '../../../server/src/services/translations';
@@ -134,6 +134,12 @@ app.use('/api/settings', settingsRouter);
 app.use('/api/system', systemRouter);
 app.use('/api/users', usersRouter);
 app.use('/api/generate', generateRouter);
+// Binders are one laid-out document: "download" prints it (Save as PDF).
+app.get('/api/jobs/:id/download', async (req, res) => {
+  const f = jobFile(req.params.id);
+  if (!f || !f.file.endsWith('.html')) return void res.status(400).json({ error: 'This binder has expired. Build it again.' });
+  sendError(new PrintRequest((await vfs.readFile(f.file, 'utf8')) as string, f.title, false), res);
+});
 app.use('/api/jobs', jobsRouter);
 app.use('/api', opsRouter);
 app.use('/api', manageRouter);

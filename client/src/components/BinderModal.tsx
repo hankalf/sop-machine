@@ -4,6 +4,7 @@ import { useState } from 'react';
 import type { Category } from '@shared/types';
 import { languageInfo } from '@shared/defaults';
 import { api, downloadFile } from '../api';
+import { PORTABLE } from '../portable';
 import { useCan } from '../auth';
 import { useToast } from './Toast';
 import { Button, ErrorText, Field, Input, Modal, Select, Toggle, timeAgo } from './ui';
@@ -45,7 +46,10 @@ export function BinderModal({ open, onClose, categories, defaultCategory }: { op
   return (
     <Modal open={open} onClose={onClose} title={<span className="flex items-center gap-2"><BookMarked className="size-4" /> Export a binder</span>} width="max-w-xl">
       <div className="space-y-4">
-        <p className="text-sm text-slate-600">One PDF with a cover, a contents page with page numbers, and every SOP in its own template. Good for the printed binder at the dock or an auditor.</p>
+        <p className="text-sm text-slate-600">
+          One {PORTABLE ? 'document' : 'PDF'} with a cover, a contents page with page numbers, and every SOP in its own template. Good for the printed binder at the dock or an auditor.
+          {PORTABLE && ' When it is ready, click Print and choose "Save as PDF".'}
+        </p>
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Which SOPs">
             <Select value={categoryId} onChange={(e) => setCategoryId(e.target.value)}>
@@ -100,7 +104,7 @@ export function BinderModal({ open, onClose, categories, defaultCategory }: { op
                 </div>
                 {j.downloadUrl && (
                   <Button size="sm" icon={<Download className="size-3.5" />} onClick={() => downloadFile(j.downloadUrl!).catch(toast.error)}>
-                    Download
+                    {PORTABLE ? 'Print / Save as PDF' : 'Download'}
                   </Button>
                 )}
               </li>

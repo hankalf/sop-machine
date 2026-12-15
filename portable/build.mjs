@@ -83,9 +83,13 @@ Generating SOPs from recordings or notes, importing old SOPs, translating and qu
 need an Anthropic API key and an internet connection. Add the key under Admin > AI.
 The key is stored in the SOP Data folder on this stick: keep the stick safe.
 
+Binders
+Library > Export binder builds one document with a cover, contents and every SOP. When it is
+ready, click "Print / Save as PDF" and save it the same way.
+
 Not in the USB version
-Phone and QR-code features (station placards, sign-off and checklists on phones), email,
-user accounts and PDF binders need the server version.
+Phone and QR-code features (station placards, sign-off and checklists on phones), email and
+user accounts need the server version.
 
 Backups
 Copy the "SOP Data" folder somewhere safe now and then. A dated copy of the library file is

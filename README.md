@@ -120,14 +120,16 @@ This makes `dist-portable/SOP Machine/`. Copy that whole folder to the USB stick
 
 The sidebar shows **Saved to SOP Data** once your changes are on the stick (a moment after each edit); wait for it before pulling the stick out. Only one browser tab can have the library open at a time.
 
-**What works:** writing and editing, the template designer, photos/screenshots/videos with markup, tables and colours, approvals and revisions, training sign-off (recorded on that PC), checklists and records, corrective actions, scheduled checklists, the dashboard, translations, and every AI feature (with an API key and internet).
+**What works:** writing and editing, the template designer, photos/screenshots/videos with markup, tables and colours, approvals and revisions, binders, training sign-off (recorded on that PC), checklists and records, corrective actions, scheduled checklists, the dashboard, translations, and every AI feature (with an API key and internet).
 
 **What is different**
 
 - **PDF:** *Export PDF* opens the print window: choose **Save as PDF** (or **Microsoft Print to PDF**). The layout is the same as the server's PDFs. *Export Word* downloads a .docx as usual.
+- **Binders** are built as one document (cover, contents with page numbers, then each SOP in its own template) and printed the same way: *Print / Save as PDF*.
+- **Browsers:** Edge or Chrome only. Firefox and Safari cannot save to a folder you choose, so they cannot run the USB version (the server version works in all of them).
 - **AI:** add your Anthropic API key under **Admin → AI**; it is stored in the library on the stick. For narrated recordings, add an OpenAI or Groq key there too.
 - **Videos** must be a format the browser plays (MP4/H.264 or WebM). The USB version cannot convert other formats, and HEIC photos are not supported.
-- **Not available:** phones and QR codes (station placards, sign-off and checklists on phones), email, user accounts and roles, PDF binders and object storage. These need a server.
+- **Not available:** phones and QR codes (station placards, sign-off and checklists on phones), email, user accounts and roles, and object storage. These need a server.
 - **Company IT policy** can block web pages from saving to folders. If the start screen says the browser is not allowed to save, ask IT to allow the File System Access API for files opened from removable drives.
 
 **Keeping it safe:** copy the **SOP Data** folder somewhere else now and then; that is a complete backup. SOP Machine also keeps a dated copy of the library file in `SOP Data/backups` for the last 7 days it was used. Anyone with the stick can read the SOPs (and use the API key), so treat it like any other company document.

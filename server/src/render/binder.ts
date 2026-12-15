@@ -33,7 +33,10 @@ interface Entry {
   title: string;
 }
 
-function selectSops(input: BinderInput): Sop[] {
+/** What the cover and contents need about each SOP (shared with the USB version's binder). */
+export type BinderEntry = Pick<Entry, 'sop' | 'englishOnly' | 'title'>;
+
+export function selectSops(input: BinderInput): Sop[] {
   const ids = input.sopIds?.length
     ? input.sopIds
     : (db
@@ -43,7 +46,8 @@ function selectSops(input: BinderInput): Sop[] {
   return sops.sort((a, b) => a.number.localeCompare(b.number, undefined, { numeric: true }));
 }
 
-function frontMatterHtml(input: BinderInput, entries: Entry[], startPages: number[], qr: string) {
+/** Cover and contents page. `qr` may be empty (the USB version has no address to link to). */
+export function frontMatterHtml(input: BinderInput, entries: BinderEntry[], startPages: number[], qr: string) {
   const s = getSettings();
   const geo = pageGeometry(defaultTemplate().design);
   const lang = input.language !== 'en' ? languageInfo(input.language) : null;
@@ -82,7 +86,7 @@ td.pg, th.pg { text-align: right; white-space: nowrap; }
   <h1>${e(input.title)}</h1>
   <div class="bar"></div>
   <div class="meta">${entries.length} standard operating procedure${entries.length === 1 ? '' : 's'}<br>${input.includeDrafts ? 'Includes drafts that are not approved yet' : 'Approved versions only'}<br>Printed ${e(formatDate(new Date().toISOString()))}</div>
-  <div class="bottom"><img src="${qr}" alt=""><div><strong>Uncontrolled when printed.</strong><br>Scan to check you have the current version of every SOP.</div></div>
+  <div class="bottom">${qr ? `<img src="${qr}" alt="">` : ''}<div><strong>Uncontrolled when printed.</strong><br>${qr ? 'Scan to check you have the current version of every SOP.' : 'Check you have the current version of every SOP before use.'}</div></div>
 </section>
 <section>
   <h2>Contents</h2>
