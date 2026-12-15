@@ -71,8 +71,25 @@ function shortTitle(t: string) {
   const w = t.split(/[,:;(]|\. | - | – /)[0].trim().replace(/[.\s]+$/, '').split(/\s+/);
   const cut = w.findIndex((x, i) => i >= 2 && /^(into|onto|on|at|to|from|in|for|with|then|before|after|until|by|using|when|if|so)$/i.test(x));
   const out = (cut > 0 ? w.slice(0, cut) : w).slice(0, 7);
-  while (out.length > 2 && /^(and|or|the|a|an|of|that|is|are|must)$/i.test(out[out.length - 1])) out.pop();
+  while (out.length > 2 && /^(and|or|the|a|an|of|that|is|are|was|were|be|been|have|has|had|must|should|will|can)$/i.test(out[out.length - 1])) out.pop();
   return out.join(' ');
+}
+
+const SMALL_WORD = /^(a|an|and|at|by|for|if|in|is|of|on|or|the|to|up|via)$/i;
+
+/** Small models sometimes write titles in capitals: "CHECK DOCK LOCK" -> "Check dock lock" (WMS, LPN stay). */
+function unshout(t: string, titleCase = false) {
+  if (/[a-z]/.test(t) || !/[A-Z]{4}/.test(t)) return t;
+  return t
+    .split(/(\s+)/)
+    .map((w, i) => {
+      if (/^\s*$/.test(w)) return w;
+      const bare = w.replace(/[^A-Za-z]/g, '');
+      if (bare.length <= 3 && !SMALL_WORD.test(bare)) return w; // probably an acronym
+      const lower = w.toLowerCase();
+      return i === 0 || (titleCase && !SMALL_WORD.test(bare)) ? lower.charAt(0).toUpperCase() + lower.slice(1) : lower;
+    })
+    .join('');
 }
 
 /** Small models fill callouts with what the step is for ("This step ensures the dock is safe"): not a callout. */
@@ -136,7 +153,7 @@ function withoutRepeats<T extends { title: string; instructions: string }>(steps
 
 function toGenerated(d: Draft): GeneratedSop {
   return {
-    title: titleWithoutPrefix(clean(d.title)),
+    title: unshout(titleWithoutPrefix(clean(d.title)), true),
     purpose: clean(d.purpose),
     scope: clean(d.scope),
     responsibilities: clean(d.responsibilities),
@@ -150,7 +167,7 @@ function toGenerated(d: Draft): GeneratedSop {
         const type = (CALLOUTS as readonly string[]).includes(st.callout_type) ? (st.callout_type as Callout) : 'none';
         const raw = calloutText(clean(st.callout_text));
         const text = isFillerCallout(raw) ? '' : raw;
-        let title = clean(st.title);
+        let title = unshout(clean(st.title));
         const instructions = clean(st.instructions);
         // Small models often repeat the whole instruction as the title, or write a sentence there.
         if (title && (norm(title) === norm(instructions) || title.split(/\s+/).length > 9)) title = shortTitle(instructions || title);

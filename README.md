@@ -163,6 +163,7 @@ The USB version can write SOPs with open models that run on the PC itself: no in
 - **Importing old SOPs:** reads the text of Word files and PDFs (not scanned pages) and places the pictures near the text they were next to.
 - **Translation:** sentence by sentence, keeping tables, bold labels (the English stays alongside), colours and `{placeholders}`.
 - **Quiz suggestions:** three-option questions from the SOP text.
+- **Tidying:** small models sometimes repeat themselves. If the writer starts going round in circles it is stopped and tries once more with different settings (so that job takes longer), and repeated steps, titles in capitals and titles that just copy the step text are cleaned up. Always read an offline draft before approving it.
 
 **Speed** (measured on a 4-core 2.3 GHz server CPU, one thread, no graphics card): the standard writer reads about 8 and writes about 4 tokens a second, so a short SOP took about 2½ minutes; the small writer took about 1½. A PC with a graphics card that the browser can use (WebGPU in Edge/Chrome) is several times faster. **Admin → AI → Test the speed** measures the PC in front of you. Speech-to-text runs at about 2× real time; translation takes about half a second per sentence.
 

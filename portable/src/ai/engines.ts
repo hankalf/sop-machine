@@ -91,6 +91,20 @@ export interface WriteResult {
   tokensPerSecond: number;
 }
 
+/**
+ * First try: low temperature, which keeps a small model's wording plain and close to the material.
+ * Near-greedy decoding can make it loop, though, so after a loop the second try uses the sampling
+ * Qwen3 recommends for non-thinking mode, with a stronger penalty on repeats. llama.cpp's JSON keys.
+ */
+const SAMPLING = [
+  { temperature: 0.25, top_p: 0.9, top_k: 40, min_p: 0.05, presence_penalty: 0.3 },
+  { temperature: 0.7, top_p: 0.8, top_k: 20, min_p: 0, presence_penalty: 1.2 },
+];
+
+/** The last LOOP characters already appeared earlier: the writer is going round in circles. */
+const LOOP = 200;
+const looping = (text: string) => text.length > 4 * LOOP && text.indexOf(text.slice(-LOOP)) < text.length - LOOP;
+
 /** Ask the writer for JSON that matches the schema (the output is constrained to it). */
 export function writeJson(o: WriteOptions): Promise<WriteResult> {
   return serial(async () => {
@@ -101,46 +115,72 @@ export function writeJson(o: WriteOptions): Promise<WriteResult> {
     let finish: string | null = null;
     let usage = { prompt_tokens: 0, completion_tokens: 0 };
     let tps = 0;
-    let lastReport = 0;
-    o.progress?.('reading', 0, 'Reading the material');
+    let cut = false;
     try {
-      await wl.createChatCompletion({
-        messages: [
-          { role: 'system', content: o.system },
-          { role: 'user', content: o.user },
-        ],
-        max_tokens: o.maxTokens,
-        temperature: 0.2,
-        top_p: 0.9,
-        chat_template_kwargs: { enable_thinking: false },
-        response_format: { type: 'json_schema', json_schema: { name: 'result', schema: o.schema } },
-        return_progress: true,
-        stream: true,
-        onData: (chunk) => {
-          const pp = chunk.prompt_progress;
-          if (pp && pp.total) o.progress?.('reading', pp.processed / pp.total, 'Reading the material');
-          const c = chunk.choices?.[0];
-          if (c?.delta?.content) {
-            text += c.delta.content;
-            const now = performance.now();
-            if (now - lastReport > 1500) {
-              lastReport = now;
-              o.progress?.('writing', Math.min(0.95, text.length / (o.maxTokens * 3)), `Writing (${text.split(/\s+/).length} words so far)`);
-            }
+      for (let attempt = 0; attempt < SAMPLING.length; attempt++) {
+        text = '';
+        finish = null;
+        let looped = false;
+        let lastReport = 0;
+        const stop = new AbortController();
+        o.progress?.('reading', 0, attempt ? 'Starting again (the writer repeated itself)' : 'Reading the material');
+        try {
+          await wl.createChatCompletion({
+            messages: [
+              { role: 'system', content: o.system },
+              { role: 'user', content: o.user },
+            ],
+            max_tokens: o.maxTokens,
+            ...(SAMPLING[attempt] as { temperature: number }),
+            chat_template_kwargs: { enable_thinking: false },
+            response_format: { type: 'json_schema', json_schema: { name: 'result', schema: o.schema } },
+            return_progress: true,
+            stream: true,
+            abortSignal: stop.signal,
+            onData: (chunk) => {
+              const pp = chunk.prompt_progress;
+              if (pp && pp.total) o.progress?.('reading', pp.processed / pp.total, 'Reading the material');
+              const c = chunk.choices?.[0];
+              if (c?.delta?.content) {
+                text += c.delta.content;
+                const now = performance.now();
+                if (now - lastReport > 1500) {
+                  lastReport = now;
+                  o.progress?.('writing', Math.min(0.95, text.length / (o.maxTokens * 3)), `Writing (${text.split(/\s+/).length} words so far)`);
+                  if (looping(text)) {
+                    looped = true;
+                    stop.abort();
+                  }
+                }
+              }
+              if (c?.finish_reason) finish = c.finish_reason;
+              if (chunk.usage) usage = chunk.usage;
+              if (chunk.timings?.predicted_per_second) tps = chunk.timings.predicted_per_second;
+            },
+          });
+        } catch (e) {
+          if (!looped) throw e;
+        }
+        if (looped || (finish === 'length' && looping(text))) {
+          console.warn(`[offline AI] the writer repeated itself (try ${attempt + 1}): …${text.slice(-160)}`);
+          if (o.allowCut) {
+            cut = true;
+            break;
           }
-          if (c?.finish_reason) finish = c.finish_reason;
-          if (chunk.usage) usage = chunk.usage;
-          if (chunk.timings?.predicted_per_second) tps = chunk.timings.predicted_per_second;
-        },
-      });
+          if (attempt === SAMPLING.length - 1) throw new Error('The offline writer kept repeating itself. Try again, shorten the material, or download a bigger writer under Admin → AI.');
+          continue;
+        }
+        break;
+      }
     } catch (e) {
+      if (e instanceof Error && e.message.startsWith('The offline writer kept')) throw e;
       await unloadWriter();
       throw new Error(`The offline writer stopped: ${e instanceof Error ? e.message : String(e)}`);
     } finally {
       writerIdle = window.setTimeout(() => void unloadWriter(), IDLE_MS);
     }
     const result = { gpu, promptTokens: usage.prompt_tokens, outputTokens: usage.completion_tokens, seconds: (performance.now() - t0) / 1000, tokensPerSecond: tps };
-    if (finish === 'length') {
+    if (cut || finish === 'length') {
       if (o.allowCut) return { ...result, json: null };
       throw new Error('The offline writer ran out of room. Try shorter notes or a shorter document.');
     }
