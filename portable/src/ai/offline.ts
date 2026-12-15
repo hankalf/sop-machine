@@ -5,7 +5,8 @@
  * narration and screenshots are matched to steps by time; old documents are read as text.
  */
 import type { AppSettings, Category, LanguageOption, TranslatedContent } from '../../../shared/types';
-import type { AiProgress, FrameInput, GeneratedSop, GenerationContext, LocalAiEngine, QuizSuggestion } from '../../../server/src/services/ai';
+import type { AiProgress, CaptureShot, FrameInput, GeneratedSop, GenerationContext, LocalAiEngine, QuizSuggestion } from '../../../server/src/services/ai';
+import { plainCaptureStep, shortTitle, withoutLead } from '../../../shared/capture';
 import { pdfPagesText } from '../server/documents';
 import { aiConfig, offlineChosen, writerPack } from './config';
 import { writeJson, type WriteOptions } from './engines';
@@ -63,18 +64,6 @@ const styleWithoutExamples = (style: string) => style.replace(/\s*\((?:e\.g\.,?\
 
 const norm = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 
-/**
- * A step title from a sentence: the first clause, cut before a preposition, at most 7 words.
- * "Type the purchase order number into the PO number field, then click search." -> "Type the purchase order number".
- */
-function shortTitle(t: string) {
-  const w = t.split(/[,:;(]|\. | - | – /)[0].trim().replace(/[.\s]+$/, '').split(/\s+/);
-  const cut = w.findIndex((x, i) => i >= 2 && /^(into|onto|on|at|to|from|in|for|with|then|before|after|until|by|using|when|if|so)$/i.test(x));
-  const out = (cut > 0 ? w.slice(0, cut) : w).slice(0, 7);
-  while (out.length > 2 && /^(and|or|the|a|an|of|that|is|are|was|were|be|been|have|has|had|must|should|will|can)$/i.test(out[out.length - 1])) out.pop();
-  return out.join(' ');
-}
-
 const SMALL_WORD = /^(a|an|and|at|by|for|if|in|is|of|on|or|the|to|up|via)$/i;
 
 /** Small models sometimes write titles in capitals: "CHECK DOCK LOCK" -> "Check dock lock" (WMS, LPN stay). */
@@ -111,7 +100,7 @@ function contextLines(c: GenerationContext): string {
 const s = { type: 'string' };
 const list = (max: number) => ({ type: 'array', items: s, maxItems: max });
 
-function sopSchema(stepExtra: Record<string, unknown> = {}, topExtra: Record<string, unknown> = {}) {
+function sopSchema(stepExtra: Record<string, unknown> = {}, topExtra: Record<string, unknown> = {}, exactSteps?: number) {
   const step = { title: s, instructions: s, callout_type: { type: 'string', enum: CALLOUTS }, callout_text: s, ...stepExtra };
   const props = {
     title: s,
@@ -120,7 +109,7 @@ function sopSchema(stepExtra: Record<string, unknown> = {}, topExtra: Record<str
     responsibilities: s,
     safety: list(8),
     tools: list(8),
-    steps: { type: 'array', minItems: 1, maxItems: 40, items: { type: 'object', additionalProperties: false, required: Object.keys(step), properties: step } },
+    steps: { type: 'array', minItems: exactSteps ?? 1, maxItems: exactSteps ?? 40, items: { type: 'object', additionalProperties: false, required: Object.keys(step), properties: step } },
     notes: s,
     tags: list(6),
     ...topExtra,
@@ -156,6 +145,18 @@ function keptSteps(d: Draft) {
   return withoutRepeats((d.steps ?? []).map((st) => ({ ...st, title: clean(st.title), instructions: clean(st.instructions) }))).filter((st) => st.title || st.instructions);
 }
 
+/** A written step, cleaned of the small models' usual slips. */
+function tidyStep(st: Draft['steps'][number]): GeneratedSop['steps'][number] {
+  const type = (CALLOUTS as readonly string[]).includes(st.callout_type) ? (st.callout_type as Callout) : 'none';
+  const raw = calloutText(clean(st.callout_text));
+  const text = isFillerCallout(raw) ? '' : raw;
+  let title = unshout(clean(st.title));
+  const instructions = clean(st.instructions);
+  // Small models often repeat the whole instruction as the title, or write a sentence there.
+  if (title && (norm(title) === norm(instructions) || title.split(/\s+/).length > 9)) title = shortTitle(instructions || title);
+  return { kind: 'step', title, instructions, callout_type: text ? type : 'none', callout_text: type === 'none' ? '' : text, images: [], highlight: null };
+}
+
 function toGenerated(d: Draft): GeneratedSop {
   return {
     title: unshout(titleWithoutPrefix(clean(d.title)), true),
@@ -166,16 +167,7 @@ function toGenerated(d: Draft): GeneratedSop {
     tools: cleanList(d.tools),
     notes: clean(d.notes),
     tags: [...new Set(cleanList(d.tags).map((t) => t.toLowerCase()))].slice(0, 6),
-    steps: keptSteps(d).map((st) => {
-        const type = (CALLOUTS as readonly string[]).includes(st.callout_type) ? (st.callout_type as Callout) : 'none';
-        const raw = calloutText(clean(st.callout_text));
-        const text = isFillerCallout(raw) ? '' : raw;
-        let title = unshout(clean(st.title));
-        const instructions = clean(st.instructions);
-        // Small models often repeat the whole instruction as the title, or write a sentence there.
-        if (title && (norm(title) === norm(instructions) || title.split(/\s+/).length > 9)) title = shortTitle(instructions || title);
-        return { kind: 'step' as const, title, instructions, callout_type: text ? type : 'none', callout_text: type === 'none' ? '' : text, images: [], highlight: null };
-      }),
+    steps: keptSteps(d).map(tidyStep),
     categoryCode: '',
     original: null,
   };
@@ -456,6 +448,69 @@ ${contextLines(ctx)}`,
       categoryCode: '',
       original: null,
     };
+  },
+
+  async sopFromCapture(settings, shots: CaptureShot[], ctx: GenerationContext, progress) {
+    // The writer cannot see the screenshots, so it works from the words. Snaps with nothing typed or
+    // said keep a plain "Step n" for the author to fill in, rather than a guess.
+    const sentence = (t: string) => (t && !/[.!?]$/.test(t) ? `${t}.` : t);
+    const said = shots.map((sh) => [sentence(sh.note.trim().replace(/\s*\n+\s*/g, '. ')), sh.speech.trim()].filter(Boolean).join(' '));
+    const plain = shots.map((sh, i) => ({ ...plainCaptureStep(sh, i), kind: 'step' as const, callout_type: 'none' as const, callout_text: '', images: [i], highlight: null }));
+    const base: GeneratedSop = {
+      title: ctx.processName || 'Captured procedure',
+      purpose: '',
+      scope: '',
+      responsibilities: '',
+      safety: [],
+      tools: ctx.systemName ? [ctx.systemName] : [],
+      notes: '',
+      tags: [],
+      steps: plain,
+      categoryCode: '',
+      original: null,
+    };
+    if (!said.some(Boolean)) {
+      base.notes = '_Nothing was typed or said for these steps, so there was nothing for the offline AI to tidy. Add what to do in each step._';
+      return base;
+    }
+    const { text, cut } = limit(said.map((t, i) => `Step ${i + 1}: ${t || '(nothing)'}`).join('\n'), 12000);
+    const n = shots.length;
+    const screen = ctx.recordingType === 'screen';
+    const json = await write(
+      settings,
+      `The author did a task ${screen ? 'on a computer system' : 'on the warehouse floor'} and took a picture at each step, typing or saying what to do. Speech recognition wrote down what they said, so ignore filler words and fix obvious mistakes.
+
+Rewrite their words as an SOP with exactly ${n} step${n === 1 ? '' : 's'}: one per step below, in the same order. Do not merge, split, skip or add steps. Keep every real detail (screen labels, values, locations).
+- title: 2 to 5 words starting with a verb, such as "Open the receiving screen".
+- instructions: the action as one or two short sentences starting with a verb. Leave out words like "first", "then" and "finally".${said.some((t) => !t) ? '\n- Where a step says "(nothing)", write an empty title and empty instructions.' : ''}${screen ? '\n- This is computer work: use "caution" or "note" callouts, never "danger" or "warning".' : ''}
+
+Context from the author:
+${contextLines(ctx)}
+
+The author's words:
+${text}`,
+      sopSchema({}, {}, n),
+      progress,
+      42,
+      86,
+      Math.min(6000, 700 + n * 140),
+    );
+    // The model's own notes on short captures are mostly about the prompt; only the steps and overview are kept.
+    const top = toGenerated({ ...json, notes: '', steps: [] });
+    const drafts = (json.steps ?? []).slice(0, n);
+    const steps = plain.map((p, i) => {
+      const d = drafts[i];
+      if (!said[i] || !d || !(clean(d.title) || clean(d.instructions))) return p;
+      const t = tidyStep({ ...d, instructions: withoutLead(clean(d.instructions)) });
+      // One-word titles ("First") and titles that open with a filler word say nothing: cut one from the instructions.
+      const title = t.title.split(/\s+/).length < 2 || withoutLead(t.title) !== t.title.trim() ? shortTitle(t.instructions || said[i]) : t.title;
+      const callout = screen && (t.callout_type === 'danger' || t.callout_type === 'warning') ? 'caution' : t.callout_type;
+      return { ...t, title: title || p.title, callout_type: callout, images: [i] };
+    });
+    const gen: GeneratedSop = { ...top, title: top.title || base.title, tools: top.tools.length ? top.tools : base.tools, steps };
+    if (drafts.length < n) gen.notes = addNote(gen.notes, '_The offline AI did not write every step, so the last ones are as you typed or said them._');
+    if (cut) gen.notes = addNote(gen.notes, '_There was a lot to read, so the offline AI tidied only the first part._');
+    return gen;
   },
 
   async sopFromExistingDocument(settings, input: { fileName: string; pdf?: Buffer; text?: string; images: FrameInput[]; categories: Category[] }, progress) {

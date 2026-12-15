@@ -20,7 +20,7 @@ export interface User {
 
 export type SopStatus = 'draft' | 'review' | 'approved' | 'archived';
 export type CalloutType = 'none' | 'danger' | 'warning' | 'caution' | 'note' | 'tip';
-export type SopSource = 'manual' | 'ai-recording' | 'ai-notes' | 'ai-import';
+export type SopSource = 'manual' | 'ai-recording' | 'ai-notes' | 'ai-import' | 'capture';
 
 export interface StepMedia {
   mediaId: string;
@@ -405,7 +405,7 @@ export interface PublicBranding {
 
 export type JobStatus = 'queued' | 'running' | 'done' | 'error';
 
-export type JobType = 'recording' | 'notes' | 'import' | 'translate' | 'binder' | 'storage';
+export type JobType = 'recording' | 'notes' | 'import' | 'capture' | 'translate' | 'binder' | 'storage';
 
 export interface ShiftDef {
   id: string;

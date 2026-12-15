@@ -10,7 +10,8 @@ import type { JobType } from '../../../shared/types';
 import { createJob, getJob, jobFile, listJobs } from '../services/generator';
 import { contentDisposition } from '../render/export';
 import { documentKind } from '../services/documents';
-import { storeFile } from '../services/media';
+import { getMedia, storeFile } from '../services/media';
+import { transcriptionModel } from '../services/transcribe';
 import { badRequest, newId, param } from '../util';
 import { upload } from './upload';
 
@@ -27,7 +28,7 @@ const ctxSchema = z.object({
 });
 
 generateRouter.get('/status', (_req, res) => {
-  res.json({ configured: isAiConfigured(), offline: aiIsOffline() });
+  res.json({ configured: isAiConfigured(), offline: aiIsOffline(), transcription: !!transcriptionModel });
 });
 
 function requireAi() {
@@ -80,6 +81,47 @@ generateRouter.post('/notes', upload.single('document'), async (req, res) => {
   }
 });
 
+const captureSchema = ctxSchema.extend({
+  /** JSON list of snaps in step order: the uploaded screenshot, the typed note, seconds since the start. */
+  steps: z.string().max(2_000_000),
+  tidy: z.enum(['true', 'false']).default('false'),
+});
+const captureSteps = z
+  .array(z.object({ mediaId: z.string().min(1).max(100), note: z.string().max(5000).default(''), at: z.number().min(0).max(86_400).default(0) }))
+  .min(1, 'Snap at least one step')
+  .max(200, 'A capture can have up to 200 steps');
+
+/**
+ * Live capture: the screenshots were uploaded as pictures first; this takes them in order with the
+ * notes, plus the voice recording when there is one. Without "tidy" it needs no AI at all.
+ */
+generateRouter.post('/capture', upload.single('audio'), async (req, res) => {
+  const f = req.file;
+  try {
+    const fields = captureSchema.parse(req.body ?? {});
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(fields.steps);
+    } catch {
+      throw badRequest('The list of steps could not be read');
+    }
+    const shots = captureSteps.parse(parsed);
+    for (const s of shots) if (getMedia(s.mediaId).kind !== 'image') throw badRequest('Each step needs a screenshot');
+    const tidy = fields.tidy === 'true';
+    if (tidy) requireAi();
+    let audioPath: string | null = null;
+    if (f?.size) {
+      audioPath = path.join(config.tmpDir, `${newId()}${path.extname(f.originalname).toLowerCase() || '.webm'}`);
+      await fsp.copyFile(f.path, audioPath);
+    }
+    const { categoryId, steps: _steps, tidy: _tidy, ...ctx } = fields;
+    const job = createJob('capture', fields.processName || 'Live capture', { shots, audioPath, tidy, categoryId: categoryId || null, ctx }, req.user!);
+    res.status(201).json(job);
+  } finally {
+    if (f) await fsp.rm(f.path, { force: true });
+  }
+});
+
 /** Bulk import of existing SOP documents: one conversion job per file. */
 generateRouter.post('/import', upload.array('documents', 25), async (req, res) => {
   const files = (req.files as Express.Multer.File[] | undefined) ?? [];
@@ -121,9 +163,9 @@ generateRouter.post('/import', upload.array('documents', 25), async (req, res) =
 
 export const jobsRouter = Router();
 jobsRouter.use(requireRole('editor'));
-const ALL_TYPES: JobType[] = ['recording', 'notes', 'import', 'translate', 'binder', 'storage'];
+const ALL_TYPES: JobType[] = ['recording', 'notes', 'import', 'capture', 'translate', 'binder', 'storage'];
 jobsRouter.get('/', (req, res) => {
-  const wanted = String(req.query.types ?? 'recording,notes,import,translate')
+  const wanted = String(req.query.types ?? 'recording,notes,import,capture,translate')
     .split(',')
     .filter((t): t is JobType => (ALL_TYPES as string[]).includes(t));
   res.json(listJobs(wanted.length ? wanted : ALL_TYPES));

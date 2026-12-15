@@ -39,11 +39,17 @@ function ffmpeg(args: string[]): Promise<string> {
   });
 }
 
-/** Loudest point of the audio in dB, or null without audio. Screen recordings often carry a silent track. */
-async function maxVolume(file: string): Promise<number | null> {
+/**
+ * Loudest point of the audio in dB (null without audio), and how long the audio really is.
+ * Screen recordings often carry a silent track. Browser recordings (live capture) carry no length
+ * in the file, so it is read from how far the decode got.
+ */
+async function scanAudio(file: string): Promise<{ peak: number | null; seconds: number }> {
   const out = await ffmpeg(['-v', 'info', '-i', file, '-vn', '-af', 'volumedetect', '-f', 'null', '-']);
   const m = /max_volume:\s*(-?[\d.]+) dB/.exec(out);
-  return m ? Number(m[1]) : null;
+  const times = [...out.matchAll(/time=(\d+):(\d{2}):(\d{2}(?:\.\d+)?)/g)];
+  const t = times[times.length - 1];
+  return { peak: m ? Number(m[1]) : null, seconds: t ? Number(t[1]) * 3600 + Number(t[2]) * 60 + Number(t[3]) : 0 };
 }
 
 const CHUNK_SECONDS = 600;
@@ -53,14 +59,15 @@ export async function transcribeVideo(file: string, _progress?: (share: number) 
   if (!transcriptionConfigured) return null;
   const info = await probe(file);
   if (!info.hasAudio) return null;
-  const peak = await maxVolume(file);
+  const { peak, seconds } = await scanAudio(file);
   if (peak === null || peak < -45) return null;
+  const duration = info.duration || seconds;
 
   const workDir = path.join(config.tmpDir, `audio-${newId()}`);
   await fsp.mkdir(workDir, { recursive: true });
   const segments: TranscriptSegment[] = [];
   try {
-    for (let start = 0; start < Math.max(info.duration, 1); start += CHUNK_SECONDS) {
+    for (let start = 0; start < Math.max(duration, 1); start += CHUNK_SECONDS) {
       const out = path.join(workDir, `chunk-${start}.mp3`);
       await ffmpeg(['-y', '-v', 'error', '-ss', String(start), '-t', String(CHUNK_SECONDS), '-i', file, '-vn', '-ac', '1', '-ar', '16000', '-b:a', '48k', out]);
       const form = new FormData();
@@ -82,7 +89,7 @@ export async function transcribeVideo(file: string, _progress?: (share: number) 
           segments.push({ start: seg.start + start, end: seg.end + start, text: seg.text.trim() });
         }
       } else if (data.text?.trim()) {
-        segments.push({ start, end: Math.min(info.duration, start + CHUNK_SECONDS), text: data.text.trim() });
+        segments.push({ start, end: Math.min(duration || start + CHUNK_SECONDS, start + CHUNK_SECONDS), text: data.text.trim() });
       }
     }
   } finally {

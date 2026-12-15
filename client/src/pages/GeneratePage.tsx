@@ -1,14 +1,15 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertCircle, CheckCircle2, Cpu, FileText, FileUp, Film, Loader2, Monitor, NotebookPen, Sparkles, Truck, UploadCloud, X } from 'lucide-react';
+import { useQuery } from '@tanstack/react-query';
+import { AlertCircle, Camera, CheckCircle2, Cpu, FileText, FileUp, Film, Loader2, Monitor, NotebookPen, Sparkles, Truck, UploadCloud, X } from 'lucide-react';
 import { useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import type { Category, GenerationJob, Template } from '@shared/types';
+import { CategorySelect, TypeOption, useJobStarter } from './generateParts';
+import LiveCapture from './LiveCapture';
 import { PORTABLE } from '../portable';
 import { api } from '../api';
-import { useToast } from '../components/Toast';
 import { Button, Card, cx, ErrorText, Field, formatBytes, Input, Select, Textarea, Toggle, timeAgo } from '../components/ui';
 
-type Tab = 'recording' | 'import' | 'notes';
+type Tab = 'recording' | 'capture' | 'import' | 'notes';
 
 export default function GeneratePage() {
   const [params, setParams] = useSearchParams();
@@ -18,12 +19,13 @@ export default function GeneratePage() {
   const templates = useQuery({ queryKey: ['templates'], queryFn: api.templates.list });
   const jobs = useQuery({
     queryKey: ['jobs'],
-    queryFn: () => api.jobs.list('recording,notes,import'),
+    queryFn: () => api.jobs.list('recording,capture,notes,import'),
     refetchInterval: (q) => (q.state.data?.some((j) => j.status === 'queued' || j.status === 'running') ? 1500 : false),
   });
 
   const tabs: { id: Tab; label: string; icon: ReactNode; blurb: string }[] = [
     { id: 'recording', label: 'From a recording', icon: <Film className="size-4" />, blurb: 'Screen recording of a computer system, or a phone video of a floor task' },
+    { id: 'capture', label: 'Live capture', icon: <Camera className="size-4" />, blurb: 'Do the task and snap each step as you go. Works without AI' },
     { id: 'import', label: 'Import existing SOPs', icon: <FileUp className="size-4" />, blurb: 'Convert old PDF or Word SOPs into your new template, in bulk' },
     { id: 'notes', label: 'From notes', icon: <NotebookPen className="size-4" />, blurb: 'Rough notes or a description of how the job is done' },
   ];
@@ -63,7 +65,7 @@ export default function GeneratePage() {
         </div>
       )}
 
-      <div className="grid gap-3 md:grid-cols-3">
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         {tabs.map((t) => (
           <button
             key={t.id}
@@ -81,6 +83,10 @@ export default function GeneratePage() {
       <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_380px]">
         <div>
           {tab === 'recording' && <RecordingForm categories={categories.data ?? []} />}
+          {/* Stays mounted on the other tabs so a capture in progress is not lost. */}
+          <div className={tab === 'capture' ? '' : 'hidden'}>
+            <LiveCapture categories={categories.data ?? []} />
+          </div>
           {tab === 'import' && <ImportForm categories={categories.data ?? []} templates={templates.data ?? []} />}
           {tab === 'notes' && <NotesForm categories={categories.data ?? []} />}
         </div>
@@ -101,7 +107,8 @@ export default function GeneratePage() {
 }
 
 function JobRow({ job }: { job: GenerationJob }) {
-  const icon = job.type === 'recording' ? <Film className="size-4" /> : job.type === 'import' ? <FileUp className="size-4" /> : <NotebookPen className="size-4" />;
+  const icon =
+    job.type === 'recording' ? <Film className="size-4" /> : job.type === 'capture' ? <Camera className="size-4" /> : job.type === 'import' ? <FileUp className="size-4" /> : <NotebookPen className="size-4" />;
   return (
     <li className="px-5 py-3">
       <div className="flex items-start gap-2.5">
@@ -196,43 +203,6 @@ function DropZone({ accept, multiple, files, onFiles, title, hint }: { accept: s
   );
 }
 
-function useJobStarter() {
-  const qc = useQueryClient();
-  const toast = useToast();
-  const [progress, setProgress] = useState<number | null>(null);
-  const [error, setError] = useState<unknown>(null);
-  const start = async (fn: (onProgress: (n: number) => void) => Promise<unknown>, success: string) => {
-    setError(null);
-    setProgress(0);
-    try {
-      await fn(setProgress);
-      toast.success(success);
-      void qc.invalidateQueries({ queryKey: ['jobs'] });
-      return true;
-    } catch (e) {
-      setError(e);
-      return false;
-    } finally {
-      setProgress(null);
-    }
-  };
-  return { start, progress, error };
-}
-
-function CategorySelect({ categories, value, onChange, auto }: { categories: Category[]; value: string; onChange: (v: string) => void; auto?: boolean }) {
-  return (
-    <Select value={value} onChange={(e) => onChange(e.target.value)}>
-      {auto && <option value="auto">Detect automatically</option>}
-      <option value="">No category</option>
-      {categories.map((c) => (
-        <option key={c.id} value={c.id}>
-          {c.name}
-        </option>
-      ))}
-    </Select>
-  );
-}
-
 function RecordingForm({ categories }: { categories: Category[] }) {
   const offline = !!useQuery({ queryKey: ['ai-status'], queryFn: api.generate.status }).data?.offline;
   const [files, setFiles] = useState<File[]>([]);
@@ -301,18 +271,6 @@ function RecordingForm({ categories }: { categories: Category[] }) {
         </ul>
       </details>
     </Card>
-  );
-}
-
-function TypeOption({ active, onClick, icon, title, text }: { active: boolean; onClick: () => void; icon: ReactNode; title: string; text: string }) {
-  return (
-    <button onClick={onClick} className={cx('flex gap-3 rounded-xl p-4 text-left ring-1 transition', active ? 'bg-brand/5 ring-2 ring-brand' : 'ring-slate-200 hover:ring-slate-400')}>
-      <span className={cx('mt-0.5', active ? 'text-brand' : 'text-slate-400')}>{icon}</span>
-      <span>
-        <span className="block text-sm font-semibold">{title}</span>
-        <span className="mt-0.5 block text-xs text-slate-500">{text}</span>
-      </span>
-    </button>
   );
 }
 

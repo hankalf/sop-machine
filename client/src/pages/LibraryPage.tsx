@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { AlarmClock, BookMarked, BookOpen, FileText, FileUp, LayoutGrid, List, ListChecks, Plus, Search, Sparkles } from 'lucide-react';
+import { AlarmClock, BookMarked, BookOpen, Camera, FileText, FileUp, LayoutGrid, List, ListChecks, Plus, Search, Sparkles } from 'lucide-react';
 import { BinderModal } from '../components/BinderModal';
 import { useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
@@ -250,10 +250,16 @@ function SopCard({ sop, category }: { sop: SopSummary; category?: Category }) {
               <ListChecks className="size-3" /> Checklist
             </span>
           )}
-          {sop.source !== 'manual' && (
-            <span className="inline-flex items-center gap-1 rounded-full bg-violet-100 px-2 py-0.5 text-[11px] font-semibold text-violet-800 shadow-sm">
-              <Sparkles className="size-3" /> AI
+          {sop.source === 'capture' ? (
+            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-semibold text-emerald-800 shadow-sm">
+              <Camera className="size-3" /> Captured
             </span>
+          ) : (
+            sop.source !== 'manual' && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-violet-100 px-2 py-0.5 text-[11px] font-semibold text-violet-800 shadow-sm">
+                <Sparkles className="size-3" /> AI
+              </span>
+            )
           )}
         </div>
         {due && <span className="absolute top-2 right-2 rounded-full bg-amber-400 px-2 py-0.5 text-[11px] font-semibold text-amber-950 shadow-sm">Review due</span>}

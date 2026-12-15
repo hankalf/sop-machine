@@ -7,7 +7,8 @@ import { emptyContent } from '../../../shared/defaults';
 import { config } from '../config';
 import { db } from '../db';
 import { newId, notFound, nowIso } from '../util';
-import { type FrameInput, type GeneratedSop, type GenerationContext, sopFromExistingDocument, sopFromFrames, sopFromText, translateSop } from './ai';
+import { type CaptureShot, captureSteps, type FrameInput, type GeneratedSop, type GenerationContext, sopFromCapture, sopFromExistingDocument, sopFromFrames, sopFromText, translateSop } from './ai';
+import { clockLabel, speechByShot } from '../../../shared/capture';
 import { extractDocument } from './documents';
 import { extractFrame, probe, sampleGrayFrames } from './ffmpeg';
 import { getMedia, migrateToObjectStorage, originalLocalPath, setMarkup, storeBuffer } from './media';
@@ -53,6 +54,17 @@ export interface ImportJobInput {
   categoryId: string | null;
   templateId: string | null;
   keepNumbers: boolean;
+}
+
+export interface CaptureJobInput {
+  /** Snaps in step order: the uploaded screenshot, the typed note, seconds since the capture started. */
+  shots: { mediaId: string; note: string; at: number }[];
+  /** The voice recording (temp file), when the author talked while capturing. */
+  audioPath: string | null;
+  /** Let AI tidy the wording; otherwise the steps are exactly what was typed and said. */
+  tidy: boolean;
+  categoryId: string | null;
+  ctx: GenerationContext;
 }
 
 export interface NotesJobInput {
@@ -170,6 +182,8 @@ async function runJob(id: string, user: User) {
       return runImport(id, input as ImportJobInput, user);
     case 'notes':
       return runNotes(id, input as NotesJobInput, user);
+    case 'capture':
+      return runCapture(id, input as CaptureJobInput, user);
     case 'translate':
       return runTranslate(id, input as TranslateJobInput, user);
     case 'binder':
@@ -401,6 +415,101 @@ async function runRecording(jobId: string, input: RecordingJobInput, user: User)
     });
   } finally {
     await fsp.rm(workDir, { recursive: true, force: true });
+  }
+}
+
+async function runCapture(jobId: string, input: CaptureJobInput, user: User) {
+  const settings = getSettings();
+  const shots = input.shots;
+  let speech = shots.map(() => '');
+  let voiceNote = '';
+  try {
+    if (input.audioPath) {
+      if (!transcriptionConfigured) {
+        voiceNote = 'Speech-to-text is not set up, so what you said was not used.';
+      } else {
+        progress(jobId, 5, 'Writing down what you said');
+        try {
+          const segments = await transcribeVideo(input.audioPath, (share) => progress(jobId, 5 + share * 30, 'Writing down what you said'));
+          if (segments) {
+            speech = speechByShot(segments, shots.map((s) => s.at));
+            input.ctx.narration = formatTranscript(segments);
+          } else voiceNote = 'No speech was heard in the voice recording.';
+        } catch (err) {
+          console.warn('[transcribe] failed; continuing without the voice', err);
+          voiceNote = 'The voice recording could not be turned into text, so only the typed notes were used.';
+        }
+      }
+    }
+
+    // The AI gets each screenshot scaled down; the plain steps need only the words.
+    if (input.tidy) progress(jobId, 36, 'Reading the screenshots');
+    const frames: (CaptureShot & { full: Buffer; scale: number })[] = [];
+    for (let i = 0; i < shots.length; i++) {
+      const frame = { data: Buffer.alloc(0), width: 0, height: 0, label: clockLabel(shots[i].at), note: shots[i].note, speech: speech[i], full: Buffer.alloc(0), scale: 1 };
+      if (input.tidy) {
+        frame.full = await fsp.readFile(await originalLocalPath(shots[i].mediaId));
+        const meta = await sharp(frame.full).metadata();
+        const small = await sharp(frame.full).resize({ width: AI_FRAME_MAX, height: AI_FRAME_MAX, fit: 'inside', withoutEnlargement: true }).jpeg({ quality: 82 }).toBuffer({ resolveWithObject: true });
+        Object.assign(frame, { data: small.data, width: small.info.width, height: small.info.height, scale: (meta.width ?? small.info.width) / small.info.width });
+      }
+      frames.push(frame);
+    }
+
+    let gen: GeneratedSop;
+    if (input.tidy) {
+      progress(jobId, 40, `Tidying ${shots.length} steps with AI`);
+      gen = await sopFromCapture(settings, frames, input.ctx, (pct, message) => progress(jobId, pct, message));
+    } else {
+      gen = {
+        title: input.ctx.processName,
+        purpose: '',
+        scope: '',
+        responsibilities: '',
+        safety: [],
+        tools: input.ctx.systemName ? [input.ctx.systemName] : [],
+        notes: '',
+        tags: [],
+        steps: captureSteps(frames, []),
+        categoryCode: '',
+        original: null,
+      };
+    }
+    const empty = gen.steps.filter((s) => s.kind === 'step' && !s.instructions.trim()).length;
+    if (empty && !input.tidy) gen.notes = [gen.notes, `_Made with live capture. ${empty === 1 ? 'One step has' : `${empty} steps have`} only a picture: add what to do there._`].filter(Boolean).join('\n\n');
+    if (voiceNote) gen.notes = [gen.notes, `_${voiceNote}_`].filter(Boolean).join('\n\n');
+
+    progress(jobId, 88, 'Adding the screenshots to the steps');
+    const content = toContent(gen);
+    for (let i = 0; i < gen.steps.length; i++) {
+      const s = gen.steps[i];
+      const k = s.images[0] ?? -1;
+      if (s.kind !== 'step' || k < 0 || k >= frames.length) continue;
+      const f = frames[k];
+      let mediaId = shots[k].mediaId;
+      if (settings.ai.autoHighlight && s.highlight && f.full.length) {
+        const marked = await drawHighlight(f.full, s.highlight, f.scale).catch(() => null);
+        if (marked) {
+          mediaId = (await storeBuffer(marked.buffer, `step-${k + 1}-highlight.jpg`, 'image/jpeg', user.id, shots[k].mediaId)).id;
+          setMarkup(mediaId, { v: 1, baseId: shots[k].mediaId, shapes: [marked.shape] });
+        }
+      }
+      content.steps[i].media.push({ mediaId, caption: '' });
+    }
+
+    const sop = createSop(
+      { title: input.ctx.processName || gen.title || 'Captured procedure', categoryId: input.categoryId, content, source: 'capture', tags: gen.tags },
+      user,
+    );
+    const count = content.steps.filter((s) => s.kind === 'step').length;
+    update(jobId, {
+      status: 'done',
+      progress: 100,
+      message: `Created ${count} step${count === 1 ? '' : 's'}${input.tidy ? ', tidied by AI' : ''}${input.ctx.narration ? ' with what you said' : ''}`,
+      result_sop_id: sop.id,
+    });
+  } finally {
+    if (input.audioPath) await fsp.rm(input.audioPath, { force: true });
   }
 }
 

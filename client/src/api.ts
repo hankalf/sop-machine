@@ -349,10 +349,11 @@ export const api = {
     },
   },
   generate: {
-    status: () => get<{ configured: boolean; offline?: boolean }>('/api/generate/status'),
+    status: () => get<{ configured: boolean; offline?: boolean; transcription?: boolean }>('/api/generate/status'),
     recording: (form: FormData, onProgress?: (pct: number) => void) => uploadForm<GenerationJob>('/api/generate/recording', form, onProgress),
     notes: (form: FormData, onProgress?: (pct: number) => void) => uploadForm<GenerationJob>('/api/generate/notes', form, onProgress),
     import: (form: FormData, onProgress?: (pct: number) => void) => uploadForm<GenerationJob[]>('/api/generate/import', form, onProgress),
+    capture: (form: FormData, onProgress?: (pct: number) => void) => uploadForm<GenerationJob>('/api/generate/capture', form, onProgress),
   },
   jobs: {
     list: (types?: string) => get<GenerationJob[]>(`/api/jobs${qs({ types })}`),

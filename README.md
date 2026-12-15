@@ -7,6 +7,7 @@ One place to write, design, approve and export **every warehouse SOP**, from WMS
 - **Template Designer** with a live, paginated preview: colors, fonts, cover page, header/footer, step layout, image size, section order and names, watermark, paper size. Assign templates per category.
 - **Screenshots, photos and videos** on any step. Paste screenshots with Ctrl+V or drag and drop, then **mark them up**: boxes, circles, arrows, lines, freehand pen, highlighter, labels, numbered markers with a key printed under the picture, notes with a pointer to the spot they describe, and **redact**. Markup stays editable: reopen a picture to move, resize, recolour or delete any shape, and the box the AI draws around each click target can be adjusted the same way.
 - **AI from a screen recording**: upload a recording of a computer system and get a draft SOP with a screenshot for each step and the button to click highlighted. Phone videos of floor tasks (trailers, docks, forklifts) work too.
+- **Live capture**: share the system's window, do the task, and press **Snap step** at each step in a small control window that floats above everything. Each snap is a screenshot plus a typed note, or what you say: talk as you go and your words land on the step you were on. No AI needed; with AI it can also tidy the wording, copy exact button names from the screenshots and box what to click. On a phone or tablet it uses the camera for floor tasks.
 - **Import existing SOPs**: drop in your old PDF or Word SOPs (up to 25 at a time). Each one is rebuilt into the unified format and your template, keeping its steps, images and original numbers.
 - **PDF export** (default) and **Word (.docx)** export, with QR codes that link printed copies to the latest version and to videos.
 - **Document control**: draft → review → approved → archived, version numbers, revision history, scheduled review dates, "uncontrolled when printed" footer, DRAFT/OBSOLETE watermarks. Viewers only ever see the last approved version.
@@ -59,7 +60,7 @@ Everything (app, database and uploaded files) runs in **one Railway service with
    | --- | --- |
    | **Email** (reminders, approvals) | `SMTP_HOST`, `SMTP_PORT` (587), `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM` (e.g. `SOPs <sops@yourcompany.com>`). Works with Microsoft 365, Google Workspace, SendGrid, Mailgun, SES… |
    | **Videos in a bucket** | `S3_BUCKET`, `S3_ENDPOINT`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_REGION` (default `auto`). Add a Railway Bucket to the project and copy its credentials, then use *Admin → Storage & backup → Move files to the bucket*. Set `S3_FORCE_PATH_STYLE=true` for MinIO-style servers |
-   | **Narrated recordings** | `GROQ_API_KEY` (free tier available) or `OPENAI_API_KEY`. For a self-hosted Whisper server set `TRANSCRIBE_BASE_URL` (and `TRANSCRIBE_MODEL`) |
+   | **Narrated recordings** and the voice in **live capture** | `GROQ_API_KEY` (free tier available) or `OPENAI_API_KEY`. For a self-hosted Whisper server set `TRANSCRIBE_BASE_URL` (and `TRANSCRIBE_MODEL`) |
 
 4. **Generate a domain**: service → **Settings → Networking → Generate Domain**.
 5. Open the URL and sign in with `ADMIN_EMAIL` / `ADMIN_PASSWORD`.
@@ -74,7 +75,7 @@ Everything (app, database and uploaded files) runs in **one Railway service with
 
 No part of the app depends on AI except the features that write for you. Without an API key you can still write SOPs by hand, design templates, attach photos and videos, export PDF and Word, run approvals, sign-offs, stations, checklists, binders and email.
 
-These need `ANTHROPIC_API_KEY`: **generate from a recording**, **generate from notes**, **import existing SOPs**, and **translate**. It is pay-as-you-go with no subscription. Estimated from list prices (not yet measured on real use): roughly 50 cents for a 5-minute screen recording and 10 to 30 cents for a translation or an import.
+These need `ANTHROPIC_API_KEY`: **generate from a recording**, **generate from notes**, **import existing SOPs**, and **translate**. **Live capture** works without it (tidying its wording with AI is optional). It is pay-as-you-go with no subscription. Estimated from list prices (not yet measured on real use): roughly 50 cents for a 5-minute screen recording and 10 to 30 cents for a translation or an import.
 
 There is no free, key-less service that reads screen recordings at a usable quality, so none is built into the server version. A self-hosted open model would need a GPU server that costs more per month than the API does for normal use. The **USB version** does have a free offline AI that runs on the PC itself (see [Offline AI](#offline-ai-usb-version)); it is slower and its drafts need more editing.
 
@@ -159,6 +160,7 @@ The USB version can write SOPs with open models that run on the PC itself: no in
 **How the offline AI handles each job**
 
 - **Recordings:** it cannot see the screen, so **narrate while you record** ("click Receiving, then type the PO number…"). The narration is transcribed with timestamps, the writer turns it into steps, and each step gets the screenshot that was on screen when you described it (found by matching the step to what you said). Without narration it writes from the notes you type; with neither, it lays out the key screenshots as steps for you to fill in.
+- **Live capture:** works with no AI at all. With the offline writer, **Tidy the wording with AI** rewrites your typed and spoken words as clear steps, keeping one step per snap; it cannot see the screenshots, so a snap with nothing typed or said stays as it is.
 - **Notes:** written into the template as with Claude.
 - **Importing old SOPs:** reads the text of Word files and PDFs (not scanned pages) and places the pictures near the text they were next to. Small models sometimes add plausible steps the original never had; a step whose words are mostly not in the document is left out and named in the SOP's notes, so you can add it back if it belongs.
 - **Translation:** sentence by sentence, keeping tables, bold labels (the English stays alongside), colours and `{placeholders}`.
@@ -177,6 +179,7 @@ Engines: llama.cpp compiled to WebAssembly ([wllama](https://github.com/ngxson/w
 | --- | --- |
 | Write an SOP by hand | Library → **New SOP** |
 | Turn a screen recording into an SOP | **Generate & import → From a recording** |
+| Snap each step while you do the task | **Generate & import → Live capture** |
 | Convert old PDF/Word SOPs | **Generate & import → Import existing SOPs** |
 | Draft from rough notes | **Generate & import → From notes** |
 | Change how exported SOPs look | **Admin → Templates → Design** |
@@ -196,6 +199,8 @@ Engines: llama.cpp compiled to WebAssembly ([wllama](https://github.com/ngxson/w
 | Move or back up the whole library | **Admin → Storage & backup → Library file** (USB: **Admin → Data folder**) |
 
 **Recording tips:** on Windows use `Win + Alt + R` (Game Bar) or Snipping Tool → Record; on a Mac use `⌘ + Shift + 5`. Go slowly and pause about a second after each click. Use test data where you can, and black out anything sensitive afterwards with **Redact**.
+
+**Live capture:** choose the window of the system you are documenting (not the whole screen, so the controls stay out of the pictures). In Edge and Chrome on a computer the controls float above your other windows: get each screen ready, press **Snap step**, and type or say what to do there. **Snap in 3 s** gives you time to open a menu or drop-down first. **Undo last** and **Pause** do what they say, and a capture can have up to 200 steps. With **Record my voice** on (it needs speech-to-text: a Groq/OpenAI key on the server, or the offline speech model or a key on the USB stick), what you say after each snap is written down and added to that step. **Finish** shows every step to check, reorder or remove before **Create SOP**. Other browsers keep the controls on the page and offer **Snap in 5 s** so you can switch to the system first. On a phone or tablet, live capture uses the camera instead.
 
 **Editor preview:** on wide screens the editor shows the live PDF layout beside the form (hide it with **Hide preview**). On laptops and tablets narrower than 1024 px, **Preview** swaps the form for a full-width preview and **Edit** brings the form back.
 
@@ -242,6 +247,7 @@ shared/   Types and defaults used by both
 - **One renderer for everything:** each SOP is rendered to HTML from its template. The digital view shows that HTML directly. Print preview and PDF export paginate it with **Paged.js** (running headers, page X of Y, a table of contents with page numbers, cover pages), and headless Chromium prints it. So the designer preview matches the PDF exactly.
 - **Word export** is built natively with `docx` (real headings, tables, numbered lists, images, header/footer with page numbers).
 - **Screen recordings:** ffmpeg samples the video, picks the settled screen right before each significant change, and sends those frames to Claude, which returns structured steps. Each step gets its frame as the screenshot, with the click target outlined.
+- **Live capture** shares a window with `getDisplayMedia` and floats the controls in a Document Picture-in-Picture window (falling back to the page). Each snap is grabbed from the stream (`ImageCapture`, or a canvas copy of the preview), scaled to at most 2560 px wide, and uploaded as an ordinary picture when you create the SOP. The voice is one `MediaRecorder` recording; after speech-to-text, each phrase goes to the last snap taken before it (with a second's grace). Without AI the steps are built straight from your words; with Claude, the screenshots go along so it can copy on-screen labels and return a box around the click target, which is drawn as an editable markup shape.
 - **Imports:** text and embedded images are extracted (mammoth for Word, `pdfimages` for PDF; the PDF itself is also sent so layout and scanned pages are understood). Logos repeated on every page are filtered out. Claude maps the content to the unified structure and places each image on the right step.
 - **Translations** are stored per language and tied to the exact English text they were made from. Floor staff only ever see a translation that matches the approved text; editors see when the English has moved on and can re-translate or correct it.
 - **Stations** have an unguessable link behind the QR code. An open station exposes only its own approved SOPs and their media; the code can be replaced if a placard goes missing.

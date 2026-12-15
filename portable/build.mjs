@@ -161,6 +161,14 @@ can use either of two AIs. Choose under Admin > AI.
 - Claude: better and faster, reads the screen in recordings, but needs an Anthropic API key and
   an internet connection. The key is stored in the SOP Data folder on this stick: keep it safe.
 
+Live capture (no AI needed)
+Generate & import > Live capture. Choose the window of the system you are documenting (not the
+whole screen), do the task, and press "Snap step" at each step. In Edge and Chrome the controls
+float above your other windows. Type what to do with each snap, or turn on "Record my voice" and
+say it (needs the offline speech-to-text model or a speech key). Check the steps, then
+"Create SOP". Each snap becomes a step with its screenshot. With an AI set up you can also have
+it tidy the wording.
+
 Binders
 Library > Export binder builds one document with a cover, contents and every SOP. When it is
 ready, click "Print / Save as PDF" and save it the same way.

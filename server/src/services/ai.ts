@@ -1,6 +1,7 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { z } from 'zod';
 import type { AppSettings, Category, LanguageOption, TranslatedContent } from '../../../shared/types';
+import { plainCaptureStep, type CaptureShotText } from '../../../shared/capture';
 
 type Mode = 'recording' | 'notes' | 'import';
 
@@ -28,6 +29,7 @@ const base = {
 
 const RecordingSchema = z.object({ ...base, steps: z.array(z.object({ ...baseStep, frame: z.number().int(), highlight: box })) });
 const NotesSchema = z.object({ ...base, steps: z.array(z.object(baseStep)) });
+const CaptureSchema = z.object({ ...base, steps: z.array(z.object({ ...baseStep, kind: z.string().optional(), shot: z.number().int(), section_before: z.string(), highlight: box })) });
 const ImportSchema = z.object({
   ...base,
   steps: z.array(z.object({ ...baseStep, images: z.array(z.number().int()) })),
@@ -131,6 +133,9 @@ export interface FrameInput {
   label: string;
 }
 
+/** One snap from a live capture: the screen at that moment and what the author typed and said. */
+export interface CaptureShot extends FrameInput, CaptureShotText {}
+
 export interface GenerationContext {
   /** Timed transcript of the narration, when the recording has spoken explanation. */
   narration?: string;
@@ -170,6 +175,8 @@ export interface LocalAiEngine {
   ready(): boolean;
   sopFromFrames(settings: AppSettings, frames: FrameInput[], ctx: GenerationContext, progress?: AiProgress): Promise<GeneratedSop>;
   sopFromText(settings: AppSettings, input: { text: string; pdf?: Buffer; ctx: GenerationContext }, progress?: AiProgress): Promise<GeneratedSop>;
+  /** Live capture: one step per snap, in order (see sopFromCapture). */
+  sopFromCapture(settings: AppSettings, shots: CaptureShot[], ctx: GenerationContext, progress?: AiProgress): Promise<GeneratedSop>;
   sopFromExistingDocument(
     settings: AppSettings,
     input: { fileName: string; pdf?: Buffer; text?: string; images: FrameInput[]; categories: Category[] },
@@ -215,7 +222,7 @@ function getClient() {
 
 async function callClaude(
   settings: AppSettings,
-  mode: Mode | 'translate' | 'quiz',
+  mode: Mode | 'capture' | 'translate' | 'quiz',
   content: Anthropic.Beta.BetaContentBlockParam[],
   schemaOverride?: Record<string, unknown>,
   systemOverride?: string,
@@ -263,7 +270,7 @@ function parse<T>(schema: z.ZodType<T>, raw: unknown): T {
   return parsed.data;
 }
 
-const common = (g: z.infer<typeof NotesSchema>) => ({
+const common = (g: Omit<z.infer<typeof NotesSchema>, 'steps'>) => ({
   title: g.title,
   purpose: g.purpose,
   scope: g.scope,
@@ -343,6 +350,105 @@ ${input.text.trim() ? `\nMaterial:\n<material>\n${input.text.trim()}\n</material
   });
   const g = parse(NotesSchema, await callClaude(settings, 'notes', content));
   return { ...common(g), steps: g.steps.map((s) => ({ ...s, images: [], highlight: null })), categoryCode: '', original: null };
+}
+
+/** A tidied step from the AI for a live-capture snap; `shot` says which snap it belongs to. */
+export interface CaptureDraftStep {
+  shot: number;
+  section_before: string;
+  title: string;
+  instructions: string;
+  callout_type: string;
+  callout_text: string;
+  highlight?: { x: number; y: number; width: number; height: number } | null;
+}
+
+/**
+ * Live-capture steps in snap order, exactly one per snap: the AI's step for each snap where it wrote
+ * one, otherwise the plain step from what the author typed and said. A snap's step always shows that
+ * snap (images: [snap index]). Section headings the AI suggested go before their step.
+ */
+export function captureSteps(shots: CaptureShotText[], drafts: CaptureDraftStep[]): GeneratedSop['steps'] {
+  const steps: GeneratedSop['steps'] = [];
+  const callouts = calloutTypes as readonly string[];
+  shots.forEach((shot, i) => {
+    const d = drafts.find((x) => x.shot === i && (x.title.trim() || x.instructions.trim()));
+    if (d?.section_before.trim()) {
+      steps.push({ kind: 'section', title: d.section_before.trim(), instructions: '', callout_type: 'none', callout_text: '', images: [], highlight: null });
+    }
+    const plain = plainCaptureStep(shot, i);
+    const type = d && callouts.includes(d.callout_type) && d.callout_text.trim() ? (d.callout_type as (typeof calloutTypes)[number]) : 'none';
+    const h = d?.highlight;
+    steps.push({
+      kind: 'step',
+      title: d?.title.trim() || plain.title,
+      instructions: d ? d.instructions.trim() : plain.instructions,
+      callout_type: type,
+      callout_text: type === 'none' ? '' : d!.callout_text.trim(),
+      images: [i],
+      highlight: h && h.width > 0 && h.height > 0 ? h : null,
+    });
+  });
+  return steps;
+}
+
+/**
+ * Live capture → SOP. The author snapped each step while doing the task and typed or said what to
+ * do; the AI tidies the wording, reads exact labels off the screenshots and marks what to click.
+ * It never adds, drops or reorders steps: each snap stays one step.
+ */
+export async function sopFromCapture(settings: AppSettings, shots: CaptureShot[], ctx: GenerationContext, progress?: AiProgress): Promise<GeneratedSop> {
+  const engine = local();
+  if (engine) return engine.sopFromCapture(settings, shots, ctx, progress);
+  const screen = ctx.recordingType === 'screen';
+  const content: Anthropic.Beta.BetaContentBlockParam[] = [
+    {
+      type: 'text',
+      text: `Write an SOP from a live capture. The author did the task ${screen ? 'on a computer system' : 'on the floor'} and took ${shots.length} screenshot${shots.length === 1 ? '' : 's'}, one per step, in order. With each one they typed a note and/or said what to do. Speech recognition wrote down what they said, so ignore filler words and obvious recognition errors.
+
+Context from the author:
+${contextLines(ctx)}
+
+Rules for this capture:
+- Write exactly one step per screenshot, in the same order. "shot" is the screenshot's number (0 to ${shots.length - 1}). Do not merge, split, skip, reorder or add steps.
+- What to do comes from the author's note and speech. Use the screenshot to copy exact on-screen labels and values, and to describe the obvious action when the author wrote and said nothing. Do not invent values.
+- Turn spoken or typed warnings into callouts.
+- "section_before": a short phase heading when a new phase of the process starts at this step, otherwise an empty string. Only use sections when there are 6 or more steps.
+- "highlight": a tight bounding box in that screenshot's pixel coordinates around ${screen ? 'the button, field, menu item or tab to click or type into' : 'the key object for the step'}. All zeros when there is no single target.
+- Put anything the author should check or confirm in "notes".`,
+    },
+  ];
+  shots.forEach((shot, i) => {
+    const said = [shot.note.trim() && `Typed note: ${shot.note.trim()}`, shot.speech.trim() && `Said: ${shot.speech.trim()}`].filter(Boolean).join('\n');
+    content.push({ type: 'text', text: `Screenshot ${i} — at ${shot.label} — ${shot.width}×${shot.height} px\n${said || '(nothing typed or said)'}` });
+    content.push({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: shot.data.toString('base64') } });
+  });
+  progress?.(45, `Tidying ${shots.length} steps with AI`);
+  const schema = jsonSchema('notes') as { properties: Record<string, unknown> };
+  schema.properties.steps = {
+    type: 'array',
+    items: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['shot', 'section_before', 'title', 'instructions', 'callout_type', 'callout_text', 'highlight'],
+      properties: {
+        shot: { type: 'integer' },
+        section_before: str,
+        title: str,
+        instructions: str,
+        callout_type: { type: 'string', enum: calloutTypes },
+        callout_text: str,
+        highlight: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['x', 'y', 'width', 'height'],
+          properties: { x: { type: 'integer' }, y: { type: 'integer' }, width: { type: 'integer' }, height: { type: 'integer' } },
+        },
+      },
+    },
+  };
+  const g = parse(CaptureSchema, await callClaude(settings, 'capture', content, schema));
+  return { ...common(g), steps: captureSteps(shots, g.steps), categoryCode: '', original: null };
 }
 
 /**
