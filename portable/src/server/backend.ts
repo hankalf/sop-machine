@@ -8,6 +8,7 @@ import { db, getMeta, setMeta } from '../../../server/src/db';
 import { authRouter } from '../../../server/src/routes/auth';
 import { categoriesRouter } from '../../../server/src/routes/categories';
 import { generateRouter, jobsRouter } from '../../../server/src/routes/generate';
+import { captureDraftRouter } from '../../../server/src/routes/capture';
 import { manageRouter } from '../../../server/src/routes/manage';
 import { mediaRouter } from '../../../server/src/routes/media';
 import { opsRouter } from '../../../server/src/routes/operations';
@@ -152,6 +153,7 @@ app.get('/api/system/backup', requireRole('admin'), async (_req, res) => {
 });
 app.use('/api/system', systemRouter);
 app.use('/api/users', usersRouter);
+app.use('/api/capture-draft', captureDraftRouter);
 app.use('/api/generate', generateRouter);
 // Binders are one laid-out document: "download" prints it (Save as PDF).
 app.get('/api/jobs/:id/download', async (req, res) => {

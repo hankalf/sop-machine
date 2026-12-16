@@ -4,7 +4,7 @@ import { aiHooks } from '../../../server/src/services/ai';
 import { badRequest, parseBody } from '../../../server/src/util';
 import { Router } from '../shims/express';
 import { requireRole } from '../server/auth';
-import { refreshTranscription } from '../server/transcribe';
+import { refreshTranscription, setFirstScan } from '../server/transcribe';
 import { PACKS, packBytes, packById } from './catalog';
 import { aiConfig, saveAiConfig, writerPack } from './config';
 import { unloadAll, unloadWriter, writeJson } from './engines';
@@ -16,7 +16,7 @@ import { cancelDownload, downloadState, isInstalled, onPacksChanged, removePack,
 export function startOfflineAi() {
   aiHooks.local = offlineEngine;
   onPacksChanged(refreshTranscription);
-  void scanPacks().then(refreshTranscription);
+  setFirstScan(scanPacks().then(refreshTranscription));
 }
 
 export const offlineAiRouter = Router();

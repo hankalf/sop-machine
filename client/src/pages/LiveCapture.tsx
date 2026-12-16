@@ -1,10 +1,12 @@
 import { useQuery } from '@tanstack/react-query';
-import { ArrowDown, ArrowUp, Camera, CheckCircle2, Mic, MicOff, Monitor, Pause, PictureInPicture2, Play, ScreenShare, Smartphone, Sparkles, Square, Timer, Trash2, Undo2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, Camera, CheckCircle2, CloudOff, EyeOff, History, Mic, MicOff, Monitor, Pause, PictureInPicture2, Play, Plus, ScreenShare, Smartphone, Sparkles, Square, Timer, Trash2, Undo2 } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import type { Category } from '@shared/types';
+import type { CaptureDraft, Category } from '@shared/types';
 import { api } from '../api';
-import { Button, Card, cx, ErrorText, Field, Input, Textarea, Toggle } from '../components/ui';
+import { Redactor } from '../components/Redactor';
+import { cancelled, canShareScreen, grabFrame, shareWindow } from '../components/screenGrab';
+import { Button, Card, cx, ErrorText, Field, Input, Textarea, timeAgo, Toggle } from '../components/ui';
 import { CategorySelect, TypeOption, useJobStarter } from './generateParts';
 
 /**
@@ -15,6 +17,9 @@ import { CategorySelect, TypeOption, useJobStarter } from './generateParts';
  * On Chrome and Edge the controls float above every window (Document Picture-in-Picture), so the
  * system being documented stays in front. Elsewhere they stay on this page, with a delayed snap to
  * give time to switch back to the system.
+ *
+ * Everything is saved as it happens (on the server, or on the stick in the USB version), so a
+ * reload or a crash does not lose the capture: next time it is offered back.
  */
 
 interface Snap {
@@ -26,23 +31,34 @@ interface Snap {
   at: number;
   /** Set once uploaded, so a retry does not upload it twice. */
   mediaId?: string;
+  /** Details were blacked out (painted into the picture). */
+  redacted?: boolean;
+}
+
+/** One voice recording: a capture continued with "Snap more steps" has one per stretch. */
+interface VoicePart {
+  id: string;
+  /** Capture seconds when this recording started. */
+  offset: number;
+  type: string;
+  /** Pieces saved to the draft so far. */
+  chunks: number;
+  blob?: Blob;
+  url?: string;
 }
 
 type Source = 'screen' | 'camera';
 type Phase = 'setup' | 'capturing' | 'review';
 
 const MAX_SNAPS = 200;
-/** Wider screenshots are scaled down: still sharp in a PDF, and a fraction of the size. */
-const MAX_WIDTH = 2560;
+/** How often the voice recording so far is saved to the draft. */
+const SAVE_EVERY_MS = 10_000;
 
 interface PipApi {
   requestWindow(opts: { width: number; height: number }): Promise<Window>;
   window: Window | null;
 }
 const pipApi = () => (window as unknown as { documentPictureInPicture?: PipApi }).documentPictureInPicture;
-type ImageCaptureCtor = new (track: MediaStreamTrack) => { grabFrame(): Promise<ImageBitmap> };
-
-const canShareScreen = () => typeof navigator !== 'undefined' && !!navigator.mediaDevices?.getDisplayMedia;
 const canUseCamera = () => typeof navigator !== 'undefined' && !!navigator.mediaDevices?.getUserMedia;
 const isPhone = () => /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
 
@@ -54,6 +70,18 @@ function audioType() {
 const audioExt = (type: string) => (type.includes('ogg') ? 'ogg' : type.includes('mp4') ? 'm4a' : 'webm');
 
 const clock = (t: number) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
+const newId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+/** Runs `fn` over the items, a few at a time. */
+async function eachLimit<T>(items: T[], limit: number, fn: (item: T) => Promise<void>) {
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(limit, items.length) }, async () => {
+      while (next < items.length) await fn(items[next++]);
+    }),
+  );
+}
 
 /** Copies the page's styles into the floating window so the controls look the same there. */
 function copyStyles(to: Document) {
@@ -102,9 +130,14 @@ export default function LiveCapture({ categories }: { categories: Category[] }) 
   const [error, setError] = useState<unknown>(null);
   const [pip, setPip] = useState<Window | null>(null);
   const [, tick] = useState(0);
-  const [voiceClip, setVoiceClip] = useState<{ blob: Blob; url: string } | null>(null);
+  const [voiceParts, setVoiceParts] = useState<VoicePart[]>([]);
   const [useVoice, setUseVoice] = useState(true);
   const [sending, setSending] = useState('');
+  const [redacting, setRedacting] = useState<Snap | null>(null);
+  /** An unfinished capture found on load, offered back. */
+  const [unfinished, setUnfinished] = useState<CaptureDraft | null>(null);
+  const [restoring, setRestoring] = useState(false);
+  const [saveIssue, setSaveIssue] = useState('');
   const { start: startJob, error: jobError } = useJobStarter();
 
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -116,6 +149,103 @@ export default function LiveCapture({ categories }: { categories: Category[] }) 
   const pipRef = useRef<Window | null>(null);
   const snapsRef = useRef<Snap[]>([]);
   snapsRef.current = snaps;
+  const voicePartsRef = useRef<VoicePart[]>([]);
+  voicePartsRef.current = voiceParts;
+  /** The recording under way: pieces up to `sent` are saved to the draft. */
+  const recPartRef = useRef<{ id: string; offset: number; type: string; seq: number; sent: number } | null>(null);
+  const fieldsRef = useRef({ source, processName, systemName, audience, categoryId });
+  fieldsRef.current = { source, processName, systemName, audience, categoryId };
+
+  // --- Saving the capture as it happens ------------------------------------------------------
+  /** Saving is on from the start of a capture until its SOP is created or it is thrown away. */
+  const savingOn = useRef(false);
+  const queue = useRef<Promise<void>>(Promise.resolve());
+  const pending = useRef(0);
+  const metaTimer = useRef<number | undefined>(undefined);
+
+  /** Saves run one after another, in the order they happen. */
+  function enqueue(fn: () => Promise<unknown>, always = false) {
+    if (!savingOn.current && !always) return;
+    pending.current++;
+    queue.current = queue.current
+      .then(fn)
+      .then(
+        () => undefined,
+        (e: unknown) => setSaveIssue(e instanceof Error ? e.message : String(e)),
+      )
+      .finally(() => pending.current--);
+  }
+
+  function draftMeta(): Omit<CaptureDraft, 'updatedAt'> {
+    const f = fieldsRef.current;
+    const live = recPartRef.current;
+    return {
+      v: 1,
+      source: f.source,
+      processName: f.processName.slice(0, 300),
+      systemName: f.systemName.slice(0, 200),
+      audience: f.audience.slice(0, 200),
+      categoryId: f.categoryId,
+      clock: Math.round(elapsed() * 10) / 10,
+      snaps: snapsRef.current.map((s) => ({ id: s.id, note: s.note.slice(0, 5000), at: Math.round(s.at * 100) / 100, type: s.blob.type || 'image/png', redacted: !!s.redacted })),
+      voice: [
+        ...voicePartsRef.current.filter((p) => p.chunks > 0).map(({ id, offset, type, chunks }) => ({ id, offset, type, chunks })),
+        ...(live && live.seq > 0 ? [{ id: live.id, offset: live.offset, type: live.type, chunks: live.seq }] : []),
+      ],
+    };
+  }
+
+  function saveMetaNow() {
+    window.clearTimeout(metaTimer.current);
+    enqueue(async () => {
+      await api.captureDraft.save(draftMeta());
+      setSaveIssue('');
+    });
+  }
+
+  /** Saves the voice recorded since the last save, as the next piece of the recording. */
+  function flushVoice() {
+    const part = recPartRef.current;
+    if (!part || !savingOn.current || part.sent >= chunksRef.current.length) return;
+    const blob = new Blob(chunksRef.current.slice(part.sent), { type: part.type });
+    part.sent = chunksRef.current.length;
+    const seq = part.seq++;
+    enqueue(() => api.captureDraft.putVoice(part.id, seq, blob));
+  }
+
+  // Notes, order and the setup fields are saved shortly after they change.
+  const metaSig = JSON.stringify([source, processName, systemName, audience, categoryId, snaps.map((s) => [s.id, s.note, !!s.redacted]), voiceParts.map((p) => p.chunks)]);
+  useEffect(() => {
+    if (!savingOn.current) return;
+    window.clearTimeout(metaTimer.current);
+    metaTimer.current = window.setTimeout(saveMetaNow, 800);
+    // saveMetaNow reads the latest values through refs
+  }, [metaSig]);
+
+  // While capturing: the voice so far and the clock, every few seconds.
+  useEffect(() => {
+    if (phase !== 'capturing' || paused) return;
+    const host = pip ?? window;
+    const id = host.setInterval(() => {
+      flushVoice();
+      saveMetaNow();
+    }, SAVE_EVERY_MS);
+    return () => host.clearInterval(id);
+  }, [phase, paused, pip]);
+
+  // An unfinished capture from last time?
+  useEffect(() => {
+    let on = true;
+    api.captureDraft
+      .get()
+      .then((d) => {
+        if (on && d && (d.snaps.length || d.voice.length) && !savingOn.current) setUnfinished(d);
+      })
+      .catch(() => undefined);
+    return () => {
+      on = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (!categoryId && categories.length) setCategoryId(categories.find((c) => c.code === (source === 'screen' ? 'SYS' : 'TRL'))?.id ?? '');
@@ -142,10 +272,13 @@ export default function LiveCapture({ categories }: { categories: Category[] }) 
     return () => host.clearInterval(id);
   }, [phase, paused, pip]);
 
-  // Warn before leaving with unsaved snaps.
+  // Warn before leaving while something is not saved yet. A saved capture is offered back next time.
+  const saveIssueRef = useRef('');
+  saveIssueRef.current = saveIssue;
   useEffect(() => {
     if (phase === 'setup' && !snaps.length) return;
     const warn = (e: BeforeUnloadEvent) => {
+      if (phase !== 'capturing' && !pending.current && !saveIssueRef.current) return;
       e.preventDefault();
       e.returnValue = '';
     };
@@ -158,7 +291,9 @@ export default function LiveCapture({ categories }: { categories: Category[] }) 
     () => () => {
       stopDevices();
       pipRef.current?.close();
+      window.clearTimeout(metaTimer.current);
       snapsRef.current.forEach((s) => URL.revokeObjectURL(s.url));
+      voicePartsRef.current.forEach((p) => p.url && URL.revokeObjectURL(p.url));
     },
     [],
   );
@@ -195,37 +330,28 @@ export default function LiveCapture({ categories }: { categories: Category[] }) 
     setPip(null);
   }
 
-  async function start() {
+  /** Starts a capture, or with `more`, carries on with this one (keeping its snaps and clock). */
+  async function start(more = false) {
     setError(null);
     setWarning('');
     let stream: MediaStream;
     try {
-      if (source === 'screen') {
-        const opts: Record<string, unknown> = {
-          video: { displaySurface: 'window', frameRate: { ideal: 10, max: 15 } },
-          audio: false,
-          selfBrowserSurface: 'exclude',
-          surfaceSwitching: 'include',
-        };
-        // Stay on this page after choosing, so the floating controls can open.
-        const Controller = (window as unknown as { CaptureController?: new () => { setFocusBehavior?: (b: string) => void } }).CaptureController;
-        if (Controller) {
-          const controller = new Controller();
-          try {
-            controller.setFocusBehavior?.('focus-capturing-application');
-          } catch {
-            /* older browser */
-          }
-          opts.controller = controller;
-        }
-        stream = await navigator.mediaDevices.getDisplayMedia(opts as DisplayMediaStreamOptions);
-      } else {
-        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
-      }
+      // The screen: stays on this page after choosing, so the floating controls can open.
+      stream =
+        source === 'screen'
+          ? await shareWindow()
+          : await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
     } catch (e) {
-      if ((e as DOMException).name !== 'NotAllowedError' && (e as DOMException).name !== 'AbortError') setError(e);
+      if (!cancelled(e)) setError(e);
       else if (source === 'camera') setError(new Error('The camera was blocked. Allow the camera for this site and try again.'));
       return;
+    }
+    if (!more) {
+      // A new capture takes the place of any unfinished one.
+      setUnfinished(null);
+      savingOn.current = true;
+      enqueue(() => api.captureDraft.discard());
+      timeRef.current = { total: 0, since: null };
     }
     streamRef.current = stream;
     stream.getVideoTracks()[0]?.addEventListener('ended', () => {
@@ -245,6 +371,7 @@ export default function LiveCapture({ categories }: { categories: Category[] }) 
           rec.ondataavailable = (e) => e.data.size && chunksRef.current.push(e.data);
           rec.start(1000);
           recorderRef.current = rec;
+          recPartRef.current = { id: newId(), offset: Math.round(timeRef.current.total * 100) / 100, type: rec.mimeType || type || 'audio/webm', seq: 0, sent: 0 };
           setMicOn(true);
         } catch {
           setWarning('The microphone was blocked, so only your typed notes will be used. Allow the microphone for this site to talk through the steps.');
@@ -252,39 +379,15 @@ export default function LiveCapture({ categories }: { categories: Category[] }) 
       }
     }
 
-    timeRef.current = { total: 0, since: performance.now() };
+    timeRef.current.since = performance.now();
     setPaused(false);
     setPhase('capturing');
+    saveMetaNow();
     if (source === 'screen') void openPip();
   }
 
-  async function grab(): Promise<Blob> {
-    const stream = streamRef.current;
-    const track = stream?.getVideoTracks()[0];
-    if (!track || track.readyState !== 'live') throw new Error('Nothing is being shared any more.');
-    let image: CanvasImageSource | null = null;
-    let w = 0;
-    let h = 0;
-    const IC = (window as unknown as { ImageCapture?: ImageCaptureCtor }).ImageCapture;
-    if (IC) {
-      // grabFrame waits for the next frame, which a still screen may not send: fall back after a moment.
-      const bitmap = await Promise.race([new IC(track).grabFrame().catch(() => null), sleep(700).then(() => null)]);
-      if (bitmap) [image, w, h] = [bitmap, bitmap.width, bitmap.height];
-    }
-    const video = videoRef.current;
-    if (!image && video?.videoWidth) [image, w, h] = [video, video.videoWidth, video.videoHeight];
-    if (!image) throw new Error('The picture is not ready yet. Try again in a moment.');
-    const scale = Math.min(1, MAX_WIDTH / w);
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.round(w * scale);
-    canvas.height = Math.round(h * scale);
-    canvas.getContext('2d')!.drawImage(image, 0, 0, canvas.width, canvas.height);
-    if (typeof ImageBitmap !== 'undefined' && image instanceof ImageBitmap) image.close();
-    // Screens stay crisp as PNG; camera photos are far smaller as JPEG.
-    const blob = await new Promise<Blob | null>((r) => (source === 'screen' ? canvas.toBlob(r, 'image/png') : canvas.toBlob(r, 'image/jpeg', 0.88)));
-    if (!blob) throw new Error('The picture could not be saved.');
-    return blob;
-  }
+  // Screens stay crisp as PNG; camera photos are far smaller as JPEG.
+  const grab = () => grabFrame(streamRef.current, videoRef.current, { type: source === 'screen' ? 'image/png' : 'image/jpeg', wait: sleep });
 
   async function snap(delay = 0) {
     if (grabbing || countdown || paused || snapsRef.current.length >= MAX_SNAPS) return;
@@ -298,7 +401,9 @@ export default function LiveCapture({ categories }: { categories: Category[] }) 
       }
       setCountdown(0);
       const blob = await grab();
-      setSnaps((s) => [...s, { id: `${Date.now()}-${Math.random().toString(36).slice(2)}`, blob, url: URL.createObjectURL(blob), note: '', at }]);
+      const id = newId();
+      setSnaps((s) => [...s, { id, blob, url: URL.createObjectURL(blob), note: '', at }]);
+      enqueue(() => api.captureDraft.putSnap(id, blob));
       setFlash((n) => n + 1);
     } catch (e) {
       setError(e);
@@ -309,11 +414,8 @@ export default function LiveCapture({ categories }: { categories: Category[] }) 
   }
 
   function undo() {
-    setSnaps((s) => {
-      const last = s[s.length - 1];
-      if (last) URL.revokeObjectURL(last.url);
-      return s.slice(0, -1);
-    });
+    const last = snapsRef.current[snapsRef.current.length - 1];
+    if (last) remove(last.id);
   }
 
   function setNote(id: string, note: string) {
@@ -331,6 +433,8 @@ export default function LiveCapture({ categories }: { categories: Category[] }) 
       t.since = null;
       if (recorderRef.current?.state === 'recording') recorderRef.current.pause();
       setPaused(true);
+      flushVoice();
+      saveMetaNow();
     }
   }
 
@@ -346,28 +450,110 @@ export default function LiveCapture({ categories }: { categories: Category[] }) 
         rec.stop();
       });
     }
-    if (chunksRef.current.length) {
-      const blob = new Blob(chunksRef.current, { type: rec?.mimeType || 'audio/webm' });
-      setVoiceClip({ blob, url: URL.createObjectURL(blob) });
+    const part = recPartRef.current;
+    if (part && chunksRef.current.length) {
+      flushVoice();
+      const blob = new Blob(chunksRef.current, { type: part.type });
+      // The ref too, so the save below already lists this recording.
+      voicePartsRef.current = [...voicePartsRef.current, { id: part.id, offset: part.offset, type: part.type, chunks: part.seq, blob, url: URL.createObjectURL(blob) }];
+      setVoiceParts(voicePartsRef.current);
       setUseVoice(true);
     }
+    recPartRef.current = null;
     chunksRef.current = [];
     stopDevices();
     if (videoRef.current) videoRef.current.srcObject = null;
     closePip();
     setMicOn(false);
     setPhase('review');
+    saveMetaNow();
   }
 
+  /** Clears the capture, here and where it was saved. */
   function reset() {
+    savingOn.current = false;
+    window.clearTimeout(metaTimer.current);
+    enqueue(() => api.captureDraft.discard(), true);
     snapsRef.current.forEach((s) => URL.revokeObjectURL(s.url));
-    if (voiceClip) URL.revokeObjectURL(voiceClip.url);
+    voicePartsRef.current.forEach((p) => p.url && URL.revokeObjectURL(p.url));
     setSnaps([]);
-    setVoiceClip(null);
+    setVoiceParts([]);
+    timeRef.current = { total: 0, since: null };
     setError(null);
     setWarning('');
+    setSaveIssue('');
     setSending('');
     setPhase('setup');
+  }
+
+  /** Brings back a capture that was saved but not finished. */
+  async function restore(d: CaptureDraft) {
+    setRestoring(true);
+    setError(null);
+    setWarning('');
+    try {
+      const got = new Map<string, Snap>();
+      await eachLimit(d.snaps, 4, async (s) => {
+        try {
+          const raw = await api.captureDraft.snapBlob(s.id);
+          const blob = raw.type.startsWith('image/') ? raw : new Blob([raw], { type: s.type });
+          got.set(s.id, { id: s.id, blob, url: URL.createObjectURL(blob), note: s.note, at: s.at, redacted: s.redacted });
+        } catch {
+          /* counted below */
+        }
+      });
+      const parts: VoicePart[] = [];
+      for (const v of d.voice) {
+        try {
+          const raw = await api.captureDraft.voiceBlob(v.id);
+          const blob = new Blob([raw], { type: v.type });
+          parts.push({ ...v, blob, url: URL.createObjectURL(blob) });
+        } catch {
+          /* counted below */
+        }
+      }
+      const restored = d.snaps.map((s) => got.get(s.id)).filter((s): s is Snap => !!s);
+      setSource(d.source);
+      setProcessName(d.processName);
+      setSystemName(d.systemName);
+      setAudience(d.audience);
+      setCategoryId(d.categoryId);
+      setSnaps(restored);
+      setVoiceParts(parts);
+      setUseVoice(true);
+      timeRef.current = { total: Math.max(d.clock, ...restored.map((s) => s.at)), since: null };
+      savingOn.current = true;
+      setUnfinished(null);
+      setPhase('review');
+      const lost = [d.snaps.length > restored.length && `${plural(d.snaps.length - restored.length, 'snap')}`, d.voice.length > parts.length && 'part of the voice recording'].filter(Boolean);
+      // Saved again once the restored steps are on screen (the effect on metaSig).
+      if (lost.length) setWarning(`${lost.join(' and ')} could not be brought back.`);
+    } catch (e) {
+      setError(e);
+    } finally {
+      setRestoring(false);
+    }
+  }
+
+  async function discardUnfinished() {
+    if (!unfinished || !window.confirm(`Throw away the unfinished capture (${plural(unfinished.snaps.length, 'step')})?`)) return;
+    setUnfinished(null);
+    enqueue(() => api.captureDraft.discard(), true);
+  }
+
+  /** Puts the blacked-out picture in place of the snap, here and in the saved capture. */
+  function applyRedaction(id: string, blob: Blob) {
+    const url = URL.createObjectURL(blob);
+    setSnaps((all) =>
+      all.map((s) => {
+        if (s.id !== id) return s;
+        URL.revokeObjectURL(s.url);
+        // A copy uploaded by an earlier attempt to create the SOP is not used.
+        return { ...s, blob, url, redacted: true, mediaId: undefined };
+      }),
+    );
+    enqueue(() => api.captureDraft.putSnap(id, blob));
+    setRedacting(null);
   }
 
   function move(i: number, by: number) {
@@ -386,6 +572,7 @@ export default function LiveCapture({ categories }: { categories: Category[] }) 
       if (gone) URL.revokeObjectURL(gone.url);
       return s.filter((x) => x.id !== id);
     });
+    enqueue(() => api.captureDraft.removeSnap(id));
   }
 
   async function create() {
@@ -410,7 +597,9 @@ export default function LiveCapture({ categories }: { categories: Category[] }) 
       form.append('audience', audience);
       form.append('categoryId', categoryId);
       form.append('tidy', String(tidy && aiReady));
-      if (voiceClip && useVoice && speechReady) form.append('audio', new File([voiceClip.blob], `voice.${audioExt(voiceClip.blob.type)}`, { type: voiceClip.blob.type }));
+      const voice = useVoice && speechReady ? voicePartsRef.current.filter((p) => p.blob?.size) : [];
+      voice.forEach((p, i) => form.append('audio', new File([p.blob!], `voice-${i + 1}.${audioExt(p.type)}`, { type: p.type })));
+      form.append('audioOffsets', JSON.stringify(voice.map((p) => p.offset)));
       await api.generate.capture(form);
     }, tidy && aiReady ? 'Creating your SOP. The AI is tidying the steps; it appears under Recent runs.' : 'Creating your SOP. It appears under Recent runs.');
     setSending('');
@@ -442,6 +631,30 @@ export default function LiveCapture({ categories }: { categories: Category[] }) 
 
   return (
     <div className="space-y-5">
+      {phase === 'setup' && unfinished && (
+        <div className="flex flex-wrap items-center gap-3 rounded-xl bg-amber-50 p-4 text-sm text-amber-950 ring-1 ring-amber-200" role="status">
+          <History className="size-5 shrink-0 text-amber-700" />
+          <span className="min-w-0 flex-1">
+            <strong className="font-semibold">You have an unfinished capture</strong>
+            {unfinished.processName ? `: ${unfinished.processName}` : ''}. {plural(unfinished.snaps.length, 'step')}
+            {unfinished.voice.length ? ' with your voice' : ''}, saved {timeAgo(unfinished.updatedAt)}. Starting a new capture replaces it.
+          </span>
+          <Button variant="primary" size="sm" loading={restoring} onClick={() => void restore(unfinished)}>
+            Continue it
+          </Button>
+          <Button variant="ghost" size="sm" disabled={restoring} onClick={() => void discardUnfinished()}>
+            Discard
+          </Button>
+        </div>
+      )}
+      {saveIssue && phase !== 'setup' && (
+        <p className="flex items-start gap-2 rounded-lg bg-amber-50 p-3 text-xs text-amber-900 ring-1 ring-amber-200">
+          <CloudOff className="mt-0.5 size-4 shrink-0" />
+          <span>
+            The capture could not be saved as you go ({saveIssue}). Keep this page open until the SOP is created. Saving is tried again with each change.
+          </span>
+        </p>
+      )}
       {phase === 'setup' && (
         <Card bodyClassName="space-y-5">
           <div className="grid gap-3 sm:grid-cols-2">
@@ -547,16 +760,29 @@ export default function LiveCapture({ categories }: { categories: Category[] }) 
       {phase === 'review' && (
         <Card
           title={`Check the steps (${snaps.length})`}
-          description="Fix the notes, put the steps in order and remove any you do not need. You can still edit everything in the editor afterwards."
+          description="Fix the notes, put the steps in order, black out anything private and remove any steps you do not need. You can still edit everything in the editor afterwards."
           bodyClassName="space-y-5"
         >
+          {warning && <p className="rounded-lg bg-amber-50 p-3 text-xs text-amber-900 ring-1 ring-amber-200">{warning}</p>}
           {!snaps.length ? (
             <p className="text-sm text-slate-500">No steps were snapped.</p>
           ) : (
             <ol className="space-y-3">
               {snaps.map((s, i) => (
                 <li key={s.id} className="flex flex-col gap-3 rounded-xl p-3 ring-1 ring-slate-200 sm:flex-row">
-                  <img src={s.url} alt={`Step ${i + 1}`} className="aspect-video w-full rounded-lg bg-slate-100 object-contain ring-1 ring-slate-200 sm:w-56" />
+                  <div className="shrink-0 space-y-1.5 sm:w-56">
+                    <div className="relative">
+                      <img src={s.url} alt={`Step ${i + 1}`} className="aspect-video w-full rounded-lg bg-slate-100 object-contain ring-1 ring-slate-200" />
+                      {s.redacted && (
+                        <span className="absolute top-1.5 left-1.5 inline-flex items-center gap-1 rounded bg-slate-900/80 px-1.5 py-0.5 text-[10px] font-medium text-white">
+                          <EyeOff className="size-3" /> Blacked out
+                        </span>
+                      )}
+                    </div>
+                    <Button size="sm" variant="ghost" className="w-full" icon={<EyeOff className="size-4" />} onClick={() => setRedacting(s)}>
+                      Black out details
+                    </Button>
+                  </div>
                   <div className="min-w-0 flex-1 space-y-2">
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-sm font-semibold">
@@ -580,10 +806,24 @@ export default function LiveCapture({ categories }: { categories: Category[] }) 
               ))}
             </ol>
           )}
-          {voiceClip && (
+          <div className="flex flex-wrap items-center gap-3">
+            <Button icon={<Plus className="size-4" />} disabled={snaps.length >= MAX_SNAPS || (source === 'screen' ? !canShareScreen() : !canUseCamera())} onClick={() => void start(true)}>
+              Snap more steps
+            </Button>
+            <span className="text-xs text-slate-500">Missed a step? Carry on capturing; new steps are added at the end, then move them into place.</span>
+          </div>
+          {voiceParts.some((p) => p.url) && speechReady && (
             <div className="space-y-2 rounded-xl bg-slate-50 p-4">
               <Toggle checked={useVoice} onChange={setUseVoice} label="Use what I said" description="What you said after each snap is written down and added to that step." />
-              <audio controls src={voiceClip.url} className="w-full" />
+              {voiceParts.map(
+                (p, i) =>
+                  p.url && (
+                    <div key={p.id} className="flex flex-col gap-1 sm:flex-row sm:items-center sm:gap-3">
+                      {voiceParts.length > 1 && <span className="shrink-0 text-xs text-slate-500">Recording {i + 1}, from {clock(p.offset)}</span>}
+                      <audio controls src={p.url} className="w-full" />
+                    </div>
+                  ),
+              )}
             </div>
           )}
           {aiReady ? (
@@ -620,6 +860,15 @@ export default function LiveCapture({ categories }: { categories: Category[] }) 
             </Button>
           </div>
         </Card>
+      )}
+      {redacting && (
+        <Redactor
+          src={redacting.url}
+          type={redacting.blob.type}
+          title={`Black out details in step ${snaps.findIndex((s) => s.id === redacting.id) + 1}`}
+          onClose={() => setRedacting(null)}
+          onDone={(blob) => applyRedaction(redacting.id, blob)}
+        />
       )}
     </div>
   );

@@ -430,6 +430,20 @@ function render(ctx: CanvasRenderingContext2D, img: HTMLImageElement, shapes: Sh
   }
 }
 
+/**
+ * Paints shapes onto a picture, the way "Save picture" does: used to carry the boxes and notes of an
+ * old screenshot over to a new one.
+ */
+export async function flattenMarkup(img: HTMLImageElement, shapes: Shape[], type: string): Promise<Blob> {
+  const W = img.naturalWidth;
+  const H = img.naturalHeight;
+  const c = document.createElement('canvas');
+  c.width = W;
+  c.height = Math.round(H + keyLayout(shapes, W, H).height);
+  render(c.getContext('2d')!, img, shapes, W, H);
+  return new Promise<Blob>((resolve, reject) => c.toBlob((b) => (b ? resolve(b) : reject(new Error('Could not export image'))), type === 'image/png' ? 'image/png' : 'image/jpeg', 0.92));
+}
+
 /** Drop pen points that are too close together to matter. */
 function simplify(points: [number, number][]) {
   const out: [number, number][] = [];

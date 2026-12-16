@@ -168,6 +168,10 @@ float above your other windows. Type what to do with each snap, or turn on "Reco
 say it (needs the offline speech-to-text model or a speech key). Check the steps, then
 "Create SOP". Each snap becomes a step with its screenshot. With an AI set up you can also have
 it tidy the wording.
+The capture is saved on the stick as you go: if the browser closes, open Live capture again and
+choose "Continue it". "Snap more steps" carries on after Finish. "Black out details" covers
+private details on a step before anything is saved to the library. In the editor, "Recapture"
+replaces one step's screenshot and can keep its boxes and notes.
 
 Binders
 Library > Export binder builds one document with a cover, contents and every SOP. When it is

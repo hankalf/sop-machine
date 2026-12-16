@@ -19,6 +19,8 @@ const model = process.env.TRANSCRIBE_MODEL?.trim() || (baseUrl.includes('groq.co
 /** Configured with a key, or with a base URL alone (self-hosted servers often need no key). */
 export const transcriptionConfigured = Boolean(apiKey || process.env.TRANSCRIBE_BASE_URL);
 export const transcriptionModel = transcriptionConfigured ? model : null;
+/** Resolves once transcriptionModel is known. On the server it is known at start. */
+export const transcriptionKnown = (): Promise<void> => Promise.resolve();
 
 export interface TranscriptSegment {
   start: number;

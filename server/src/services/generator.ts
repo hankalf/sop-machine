@@ -13,7 +13,7 @@ import { extractDocument } from './documents';
 import { extractFrame, probe, sampleGrayFrames } from './ffmpeg';
 import { getMedia, migrateToObjectStorage, originalLocalPath, setMarkup, storeBuffer } from './media';
 import { getSettings } from './settings';
-import { formatTranscript, transcribeVideo, transcriptionConfigured } from './transcribe';
+import { formatTranscript, transcribeVideo, transcriptionConfigured, type TranscriptSegment } from './transcribe';
 import { createSop, getSop } from './sops';
 import { alignTranslation, designFor, saveTranslation, sourceContent, sourceStrings } from './translations';
 import { languageInfo } from '../../../shared/defaults';
@@ -59,8 +59,8 @@ export interface ImportJobInput {
 export interface CaptureJobInput {
   /** Snaps in step order: the uploaded screenshot, the typed note, seconds since the capture started. */
   shots: { mediaId: string; note: string; at: number }[];
-  /** The voice recording (temp file), when the author talked while capturing. */
-  audioPath: string | null;
+  /** The voice recordings (temp files), when the author talked while capturing: one per stretch, starting at `offset` seconds. */
+  audio: { path: string; offset: number }[];
   /** Let AI tidy the wording; otherwise the steps are exactly what was typed and said. */
   tidy: boolean;
   categoryId: string | null;
@@ -424,21 +424,29 @@ async function runCapture(jobId: string, input: CaptureJobInput, user: User) {
   let speech = shots.map(() => '');
   let voiceNote = '';
   try {
-    if (input.audioPath) {
+    if (input.audio.length) {
       if (!transcriptionConfigured) {
         voiceNote = 'Speech-to-text is not set up, so what you said was not used.';
       } else {
         progress(jobId, 5, 'Writing down what you said');
-        try {
-          const segments = await transcribeVideo(input.audioPath, (share) => progress(jobId, 5 + share * 30, 'Writing down what you said'));
-          if (segments) {
-            speech = speechByShot(segments, shots.map((s) => s.at));
-            input.ctx.narration = formatTranscript(segments);
-          } else voiceNote = 'No speech was heard in the voice recording.';
-        } catch (err) {
-          console.warn('[transcribe] failed; continuing without the voice', err);
-          voiceNote = 'The voice recording could not be turned into text, so only the typed notes were used.';
+        const segments: TranscriptSegment[] = [];
+        let failed = 0;
+        for (let i = 0; i < input.audio.length; i++) {
+          const part = input.audio[i];
+          try {
+            const got = await transcribeVideo(part.path, (share) => progress(jobId, 5 + ((i + share) / input.audio.length) * 30, 'Writing down what you said'));
+            for (const s of got ?? []) segments.push({ ...s, start: s.start + part.offset, end: s.end + part.offset });
+          } catch (err) {
+            console.warn('[transcribe] failed; continuing without this part of the voice', err);
+            failed++;
+          }
         }
+        if (segments.length) {
+          speech = speechByShot(segments, shots.map((s) => s.at));
+          input.ctx.narration = formatTranscript(segments);
+        }
+        if (failed) voiceNote = `${failed === input.audio.length ? 'The voice recording' : 'Part of the voice recording'} could not be turned into text, so only the typed notes were used there.`;
+        else if (!segments.length) voiceNote = 'No speech was heard in the voice recording.';
       }
     }
 
@@ -509,7 +517,7 @@ async function runCapture(jobId: string, input: CaptureJobInput, user: User) {
       result_sop_id: sop.id,
     });
   } finally {
-    if (input.audioPath) await fsp.rm(input.audioPath, { force: true });
+    await Promise.all(input.audio.map((a) => fsp.rm(a.path, { force: true })));
   }
 }
 

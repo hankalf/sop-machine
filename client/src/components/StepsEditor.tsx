@@ -1,12 +1,14 @@
 import { closestCenter, DndContext, KeyboardSensor, PointerSensor, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core';
 import { arrayMove, SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
-import { ChevronLeft, ChevronRight, Copy, Film, GripVertical, ImagePlus, Loader2, PenTool, Plus, Rows3, Trash2, X } from 'lucide-react';
+import { Camera, ChevronLeft, ChevronRight, Copy, Film, GripVertical, ImagePlus, Loader2, PenTool, Plus, Rows3, Trash2, X } from 'lucide-react';
 import { useRef, useState, type DragEvent, type ReactNode } from 'react';
 import type { CalloutType, MediaItem, Step, StepMedia } from '@shared/types';
 import { CALLOUT_META } from '@shared/defaults';
 import { api, mediaUrl } from '../api';
 import { Annotator } from './Annotator';
+import { Recapture } from './Recapture';
+import { canShareScreen } from './screenGrab';
 import { MarkdownField } from './editor-fields';
 import { useToast } from './Toast';
 import { cx, IconButton } from './ui';
@@ -54,6 +56,12 @@ export function MediaGrid({
   addButton: ReactNode;
 }) {
   const [annotating, setAnnotating] = useState<MediaItem | null>(null);
+  const [recapturing, setRecapturing] = useState<MediaItem | null>(null);
+  /** A new or marked-up picture takes the old one's place in this list. */
+  const replace = (old: MediaItem, saved: MediaItem) => {
+    onMediaLoaded(saved);
+    onChange(items.map((x) => (x.mediaId === old.id ? { ...x, mediaId: saved.id } : x)));
+  };
   const move = (i: number, d: number) => {
     const j = i + d;
     if (j < 0 || j >= items.length) return;
@@ -85,6 +93,16 @@ export function MediaGrid({
                   className="absolute bottom-1.5 left-1.5 inline-flex items-center gap-1 rounded-md bg-white/95 px-2 py-1 text-[11px] font-medium text-slate-700 shadow-sm ring-1 ring-slate-200 transition hover:bg-white hover:text-brand"
                 >
                   <PenTool className="size-3" /> {m.markup ? 'Edit markup' : 'Mark up'}
+                </button>
+              )}
+              {m?.kind === 'image' && canShareScreen() && (
+                <button
+                  type="button"
+                  onClick={() => setRecapturing(m)}
+                  title="Take a new screenshot for this step"
+                  className="absolute right-1.5 bottom-1.5 inline-flex items-center gap-1 rounded-md bg-white/95 px-2 py-1 text-[11px] font-medium text-slate-700 shadow-sm ring-1 ring-slate-200 transition hover:bg-white hover:text-brand"
+                >
+                  <Camera className="size-3" /> Recapture
                 </button>
               )}
               <div className="absolute inset-x-0 top-0 flex justify-end gap-0.5 bg-gradient-to-b from-black/50 to-transparent p-1 opacity-0 transition group-hover:opacity-100 focus-within:opacity-100">
@@ -119,12 +137,10 @@ export function MediaGrid({
           open
           media={annotating}
           onClose={() => setAnnotating(null)}
-          onSaved={(saved) => {
-            onMediaLoaded(saved);
-            onChange(items.map((x) => (x.mediaId === annotating.id ? { ...x, mediaId: saved.id } : x)));
-          }}
+          onSaved={(saved) => replace(annotating, saved)}
         />
       )}
+      {recapturing && <Recapture media={recapturing} onClose={() => setRecapturing(null)} onSaved={(saved) => replace(recapturing, saved)} />}
     </div>
   );
 }

@@ -415,6 +415,22 @@ export interface ShiftDef {
   end: string;
 }
 
+/** A live capture in progress, saved as it happens so it survives a reload or a crash. */
+export interface CaptureDraft {
+  v: 1;
+  source: 'screen' | 'camera';
+  processName: string;
+  systemName: string;
+  audience: string;
+  categoryId: string;
+  /** Seconds captured so far, pauses not counted. */
+  clock: number;
+  snaps: { id: string; note: string; at: number; type: string; redacted: boolean }[];
+  /** One voice recording per stretch of capturing, starting `offset` seconds into the capture. */
+  voice: { id: string; offset: number; type: string; chunks: number }[];
+  updatedAt: string;
+}
+
 export interface GenerationJob {
   id: string;
   type: JobType;

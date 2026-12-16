@@ -11,7 +11,7 @@ import { createJob, getJob, jobFile, listJobs } from '../services/generator';
 import { contentDisposition } from '../render/export';
 import { documentKind } from '../services/documents';
 import { getMedia, storeFile } from '../services/media';
-import { transcriptionModel } from '../services/transcribe';
+import { transcriptionKnown, transcriptionModel } from '../services/transcribe';
 import { badRequest, newId, param } from '../util';
 import { upload } from './upload';
 
@@ -27,7 +27,9 @@ const ctxSchema = z.object({
   categoryId: z.string().optional(),
 });
 
-generateRouter.get('/status', (_req, res) => {
+generateRouter.get('/status', async (_req, res) => {
+  // The USB version finds its offline models with a scan of the stick when it opens.
+  await transcriptionKnown();
   res.json({ configured: isAiConfigured(), offline: aiIsOffline(), transcription: !!transcriptionModel });
 });
 
@@ -95,30 +97,36 @@ const captureSteps = z
  * Live capture: the screenshots were uploaded as pictures first; this takes them in order with the
  * notes, plus the voice recording when there is one. Without "tidy" it needs no AI at all.
  */
-generateRouter.post('/capture', upload.single('audio'), async (req, res) => {
-  const f = req.file;
+generateRouter.post('/capture', upload.array('audio', 20), async (req, res) => {
+  const files = (req.files as Express.Multer.File[] | undefined) ?? [];
   try {
-    const fields = captureSchema.parse(req.body ?? {});
+    const fields = captureSchema.extend({ audioOffsets: z.string().max(2000).default('[]') }).parse(req.body ?? {});
     let parsed: unknown;
+    let offsets: unknown;
     try {
       parsed = JSON.parse(fields.steps);
+      offsets = JSON.parse(fields.audioOffsets);
     } catch {
       throw badRequest('The list of steps could not be read');
     }
     const shots = captureSteps.parse(parsed);
+    const starts = z.array(z.number().min(0).max(86_400)).parse(offsets);
     for (const s of shots) if (getMedia(s.mediaId).kind !== 'image') throw badRequest('Each step needs a screenshot');
     const tidy = fields.tidy === 'true';
     if (tidy) requireAi();
-    let audioPath: string | null = null;
-    if (f?.size) {
-      audioPath = path.join(config.tmpDir, `${newId()}${path.extname(f.originalname).toLowerCase() || '.webm'}`);
-      await fsp.copyFile(f.path, audioPath);
+    // One recording per stretch of capturing (a capture that was continued later has several).
+    const audio: { path: string; offset: number }[] = [];
+    for (let i = 0; i < files.length; i++) {
+      if (!files[i].size) continue;
+      const kept = path.join(config.tmpDir, `${newId()}${path.extname(files[i].originalname).toLowerCase() || '.webm'}`);
+      await fsp.copyFile(files[i].path, kept);
+      audio.push({ path: kept, offset: starts[i] ?? 0 });
     }
-    const { categoryId, steps: _steps, tidy: _tidy, ...ctx } = fields;
-    const job = createJob('capture', fields.processName || 'Live capture', { shots, audioPath, tidy, categoryId: categoryId || null, ctx }, req.user!);
+    const { categoryId, steps: _steps, tidy: _tidy, audioOffsets: _offsets, ...ctx } = fields;
+    const job = createJob('capture', fields.processName || 'Live capture', { shots, audio, tidy, categoryId: categoryId || null, ctx }, req.user!);
     res.status(201).json(job);
   } finally {
-    if (f) await fsp.rm(f.path, { force: true });
+    await Promise.all(files.map((f) => fsp.rm(f.path, { force: true })));
   }
 });
 

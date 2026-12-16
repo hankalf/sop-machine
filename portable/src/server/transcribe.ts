@@ -31,6 +31,16 @@ function settings() {
 export let transcriptionConfigured = false;
 export let transcriptionModel: string | null = null;
 
+/** The speech model on the stick is found by a scan at start: answers wait for it. */
+let firstScan: Promise<unknown> = Promise.resolve();
+export function setFirstScan(p: Promise<unknown>) {
+  firstScan = p;
+}
+export const transcriptionKnown = (): Promise<void> => firstScan.then(
+  () => undefined,
+  () => undefined,
+);
+
 /** Offline when the offline AI is chosen (or there is no key) and the speech model is on the stick. */
 const useOffline = () => !!speechPack() && (offlineChosen() || !settings().configured);
 

@@ -1,4 +1,5 @@
 import type {
+  CaptureDraft,
   Markup,
   ActionCounts,
   CorrectiveAction,
@@ -129,6 +130,12 @@ async function toError(res: Response) {
 }
 
 const get = <T>(url: string) => request<T>('GET', url);
+/** A file from the API as a Blob (keeps the session cookie). */
+async function getBlob(url: string): Promise<Blob> {
+  const res = await fetch(url, { credentials: 'same-origin', cache: 'no-store' });
+  if (!res.ok) throw await toError(res);
+  return res.blob();
+}
 const post = <T>(url: string, body?: unknown) => request<T>('POST', url, body ?? {});
 const put = <T>(url: string, body: unknown) => request<T>('PUT', url, body);
 const del = <T>(url: string) => request<T>('DELETE', url);
@@ -354,6 +361,25 @@ export const api = {
     notes: (form: FormData, onProgress?: (pct: number) => void) => uploadForm<GenerationJob>('/api/generate/notes', form, onProgress),
     import: (form: FormData, onProgress?: (pct: number) => void) => uploadForm<GenerationJob[]>('/api/generate/import', form, onProgress),
     capture: (form: FormData, onProgress?: (pct: number) => void) => uploadForm<GenerationJob>('/api/generate/capture', form, onProgress),
+  },
+  /** The live capture in progress, kept on the server (or on the stick) as it happens. */
+  captureDraft: {
+    get: () => get<CaptureDraft | null>('/api/capture-draft'),
+    save: (draft: Omit<CaptureDraft, 'updatedAt'>) => put<{ updatedAt: string }>('/api/capture-draft', draft),
+    discard: () => del('/api/capture-draft'),
+    putSnap: (id: string, blob: Blob) => {
+      const form = new FormData();
+      form.append('image', blob, `snap.${blob.type === 'image/png' ? 'png' : 'jpg'}`);
+      return uploadForm<{ ok: true }>(`/api/capture-draft/snaps/${encodeURIComponent(id)}`, form);
+    },
+    removeSnap: (id: string) => del(`/api/capture-draft/snaps/${encodeURIComponent(id)}`),
+    putVoice: (part: string, seq: number, blob: Blob) => {
+      const form = new FormData();
+      form.append('chunk', blob, 'voice.part');
+      return uploadForm<{ ok: true }>(`/api/capture-draft/voice/${encodeURIComponent(part)}/${seq}`, form);
+    },
+    snapBlob: (id: string) => getBlob(`/api/capture-draft/snaps/${encodeURIComponent(id)}`),
+    voiceBlob: (part: string) => getBlob(`/api/capture-draft/voice/${encodeURIComponent(part)}`),
   },
   jobs: {
     list: (types?: string) => get<GenerationJob[]>(`/api/jobs${qs({ types })}`),
